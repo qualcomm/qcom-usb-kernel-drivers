@@ -96,6 +96,74 @@ jobs:
 
           echo "DRIVER_VERSION bumped: ${OLD_VERSION} -> ${NEW_VERSION}"
 
+      # Windows counterpart of the Linux guard above, plus the release-notes
+      # check release.yml's linux-prerelease job does for Linux. Runs on PRs
+      # into main (and pushes to main) that touch build/ or src/windows/, so
+      # a develop -> main PR goes red before it can be merged if:
+      #   - QCOM_USB_DRIVERS_PRODUCT_VERSION in src/windows/qcversion.h is
+      #     not newer than on main, or not newer than the latest
+      #     release-win-v* tag (main can lag behind the tags), or
+      #   - src/windows/RELEASES.md has no non-empty "## [<version>]" section.
+      - name: Guard against an unbumped Windows version or missing release notes
+        if: >
+          steps.filter.outputs.windows == 'true' &&
+          (github.event_name == 'push' || github.base_ref == 'main')
+        env:
+          FROM_SHA: ${{ steps.filter.outputs.from_sha }}
+          TO_SHA: ${{ steps.filter.outputs.to_sha }}
+        run: |
+          get_win_version() {
+            git show "$1:src/windows/qcversion.h" 2>/dev/null \
+              | sed -nE 's/^[[:space:]]*#define[[:space:]]+QCOM_USB_DRIVERS_PRODUCT_VERSION[[:space:]]+([0-9.]+).*/\1/p' \
+              | head -n 1
+          }
+
+          OLD_VERSION=$(get_win_version "$FROM_SHA")
+          NEW_VERSION=$(get_win_version "$TO_SHA")
+
+          if [ -z "$NEW_VERSION" ]; then
+            echo "::error file=src/windows/qcversion.h::QCOM_USB_DRIVERS_PRODUCT_VERSION not found in src/windows/qcversion.h."
+            exit 1
+          fi
+
+          # Newer than main (or than the commit before this push)?
+          if [ -n "$OLD_VERSION" ]; then
+            TOP=$(printf '%s\n%s\n' "$OLD_VERSION" "$NEW_VERSION" | sort -V | tail -1)
+            if [ "$NEW_VERSION" = "$OLD_VERSION" ] || [ "$TOP" != "$NEW_VERSION" ]; then
+              echo "::error file=src/windows/qcversion.h::This change touches build/ or src/windows/, but QCOM_USB_DRIVERS_PRODUCT_VERSION is \"${NEW_VERSION}\" (was \"${OLD_VERSION}\") - not bumped. Bump src/windows/qcversion.h and add a matching section to src/windows/RELEASES.md on develop before promoting to main."
+              exit 1
+            fi
+          fi
+
+          # Newer than the latest Windows release tag? (Tags are fetched by
+          # the fetch-depth: 0 checkout above.)
+          LATEST_TAG=$(git tag -l 'release-win-v*' | sed 's/^release-win-v//' | sort -V | tail -1)
+          if [ -n "$LATEST_TAG" ]; then
+            TOP=$(printf '%s\n%s\n' "$LATEST_TAG" "$NEW_VERSION" | sort -V | tail -1)
+            if [ "$NEW_VERSION" = "$LATEST_TAG" ] || [ "$TOP" != "$NEW_VERSION" ]; then
+              echo "::error file=src/windows/qcversion.h::QCOM_USB_DRIVERS_PRODUCT_VERSION \"${NEW_VERSION}\" is not newer than the latest release tag release-win-v${LATEST_TAG}. Bump src/windows/qcversion.h on develop."
+              exit 1
+            fi
+          fi
+
+          # Release notes section for this version, non-empty. Same rules as
+          # the Linux awk in release.yml: from "## [<ver>]" up to the next
+          # "## [" heading or "---" line.
+          SECTION=$(git show "${TO_SHA}:src/windows/RELEASES.md" 2>/dev/null | awk -v ver="$NEW_VERSION" '
+            index($0, "## [" ver "]") == 1 {found=1; next}
+            found && /^## \[/ {exit}
+            found && /^---/ {exit}
+            found {print}
+          ')
+          if [ -z "$(echo "$SECTION" | tr -d '[:space:]')" ]; then
+            echo "::error file=src/windows/RELEASES.md::src/windows/RELEASES.md has no (or an empty) \"## [${NEW_VERSION}]\" section. Add release notes for ${NEW_VERSION} on develop before promoting to main."
+            exit 1
+          fi
+
+          echo "Windows version bumped: ${OLD_VERSION:-none} -> ${NEW_VERSION} (latest tag: ${LATEST_TAG:-none})"
+          echo "Release notes for ${NEW_VERSION}:"
+          echo "$SECTION"
+
   # ============================================================
   # Linux: build kernel modules
   # ============================================================

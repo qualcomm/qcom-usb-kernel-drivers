@@ -75,7 +75,10 @@ on:  # zizmor: ignore[dangerous-triggers]
         type: string
         default: 'main'
       release_notes:
-        description: 'Windows release notes (Markdown). Defaults to auto-generated notes.'
+        description: >
+          Windows release notes (Markdown). Leave empty to use the
+          "## [<windows_version>]" section of src/windows/RELEASES.md
+          (required to exist and be non-empty in that case).
         required: false
         type: string
         default: ''
@@ -188,6 +191,25 @@ jobs:
               echo "ERROR: windows_version '$WIN' does not match expected format X.XX.XX.X"
               exit 1
             fi
+
+            WIN_TAG="release-win-v${WIN}"
+            WIN_TAG_EXISTS=$(gh api "repos/${REPO}/git/matching-refs/tags/${WIN_TAG}" \
+              --jq ".[] | select(.ref == \"refs/tags/${WIN_TAG}\") | .ref")
+            if [ -n "$WIN_TAG_EXISTS" ]; then
+              echo "ERROR: tag '${WIN_TAG}' already exists."
+              exit 1
+            fi
+
+            WIN_LATEST=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags/release-win-v" \
+              --jq '.[].ref' | sed 's#refs/tags/release-win-v##' | sort -V | tail -1)
+            if [ -n "$WIN_LATEST" ]; then
+              TOP=$(printf '%s\n%s\n' "$WIN_LATEST" "$WIN" | sort -V | tail -1)
+              if [ "$TOP" != "$WIN" ] || [ "$WIN" = "$WIN_LATEST" ]; then
+                echo "ERROR: windows_version '$WIN' must be newer than the latest tag release-win-v${WIN_LATEST}."
+                exit 1
+              fi
+            fi
+
             echo "do_windows=true" >> "$GITHUB_OUTPUT"
           else
             echo "do_windows=false" >> "$GITHUB_OUTPUT"
@@ -657,6 +679,36 @@ jobs:
           git config user.email "$GIT_AUTHOR_EMAIL"
 
       # ── 1. Create release branch ──────────────────────────────────────────
+      - name: Resolve Windows release notes
+        env:
+          VERSION: ${{ inputs.windows_version }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if [ -n "$(echo "$RELEASE_NOTES" | tr -d '[:space:]')" ]; then
+            printf '%s\n' "$RELEASE_NOTES" > /tmp/win_release_notes.md
+            echo "Using release_notes input."
+          else
+            FILE="src/windows/RELEASES.md"
+            if [ ! -f "$FILE" ]; then
+              echo "ERROR: release_notes input is empty and ${FILE} does not exist on '${BASE_BRANCH}'."
+              exit 1
+            fi
+            awk -v ver="$VERSION" '
+              index($0, "## [" ver "]") == 1 {found=1; next}
+              found && /^## \[/ {exit}
+              found && /^---/ {exit}
+              found {print}
+            ' "$FILE" > /tmp/win_release_notes.md
+            if [ -z "$(tr -d '[:space:]' < /tmp/win_release_notes.md)" ]; then
+              echo "ERROR: ${FILE} has no (or an empty) section for ${VERSION}, and no release_notes input was given."
+              exit 1
+            fi
+            echo "Using the ${VERSION} section of ${FILE}."
+          fi
+          echo "Release notes:"
+          cat /tmp/win_release_notes.md
+
       - name: Create release branch
         id: branch
         env:
@@ -726,7 +778,11 @@ jobs:
           VERSION: ${{ inputs.windows_version }}
         run: |
           git add src/windows/qcversion.h
-          git commit -m "Update Windows driver version to ${VERSION}"
+          if git diff --cached --quiet; then
+            echo "src/windows/qcversion.h already at ${VERSION} - nothing to commit."
+          else
+            git commit -m "Update Windows driver version to ${VERSION}"
+          fi
 
       - name: Push release branch
         env:
@@ -758,26 +814,14 @@ jobs:
           VERSION: ${{ inputs.windows_version }}
           TAG: ${{ steps.tag.outputs.tag }}
           BRANCH: ${{ steps.branch.outputs.branch }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          NOTES="$RELEASE_NOTES"
-
-          if [ -z "$NOTES" ]; then
-            NOTES="## Windows driver release v${VERSION}
-
-          Built from branch \`${BRANCH}\`.
-
-          > **Note:** Attach the signed build artifacts produced by the internal
-          > Windows build pipeline before publishing this release.
-          >
-          > Build locally with: \`.\build\build_drivers.ps1\` (requires Visual Studio + WDK)"
-          fi
-
+          # Notes come from "Resolve Windows release notes" above (the
+          # release_notes input, or the matching RELEASES.md section).
           # Windows releases always start as draft because signed artifacts
           # must be attached by the internal build pipeline before publishing.
           gh release create "$TAG" \
             --title "$TAG" \
-            --notes "$NOTES" \
+            --notes-file /tmp/win_release_notes.md \
             --draft
 
           echo "Windows draft release created: $TAG"
