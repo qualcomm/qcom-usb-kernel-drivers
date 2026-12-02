@@ -364,6 +364,8 @@ QTIDevice920D1 = "QTI Gobi 3000 HS-USB Diagnostics 920D"
 QTIDevice920D3 = "QTI Gobi 3000 HS-USB NMEA 920D"
 QTIDevice91462 = "QTI HS-USB Diagnostics 9146"
 QTIDevice91466 = "QTI HS-USB NMEA 9146"
+QTIDevice91440 = "QTI HS-USB MSM Diagnostics 9144"
+QTIDevice91441 = "QTI HS-USB MDM Diagnostics 9144"
 
 [DUN Strings]
 QTIDevice31000 = "QTI USB CDC Modem 3100"
