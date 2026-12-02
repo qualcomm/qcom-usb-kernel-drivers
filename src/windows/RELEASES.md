@@ -7,7 +7,7 @@ All notable changes to the **Qualcomm USB Kernel Drivers (QUD)** Windows drivers
 
 ## Component Description
 
-Qualcomm USB Host Drivers are built for Windows and are intended for use with Qualcomm USB Host hardware and firmware supporting all Qualcomm VID/PIDs. Supported architectures include x86, x64, and ARM (Windows 8 serial driver only).
+Qualcomm USB Host Drivers are built for Windows and are intended for use with Qualcomm USB Host hardware and firmware supporting all Qualcomm VID/PIDs. Current Windows driver builds support x64 and ARM64. User-mode tools retain their existing x86 support.
 
 - **Open source repository:** https://github.com/qualcomm/qcom-usb-kernel-drivers.git
 - **Contributing:** If you are interested in contributing to the open-source Qualcomm USB Kernel Driver, please refer to [CONTRIBUTING.md](../../CONTRIBUTING.md), or raise an issue on GitHub for any query.

@@ -303,7 +303,7 @@ jobs:
           }
           Write-Host "WDK installation complete."
 
-      - name: Build Windows drivers (x86, x64, arm64)
+      - name: Build Windows drivers (x64, arm64)
         shell: pwsh
         working-directory: build
         run: |
@@ -352,7 +352,7 @@ jobs:
           name: windows-drivers
           path: build/target/drivers
 
-      - name: Build Windows installers (x86, x64, arm64) — skip signing
+      - name: Build Windows installers (x64, arm64) — skip signing
         shell: pwsh
         working-directory: build
         run: |
