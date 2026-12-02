@@ -528,6 +528,8 @@ ExcludeFromSelect = *
 %QTIDevice912D5%  = QportInstall00, USB\VID_05C6&PID_912D&MI_05
 %QTIDevice91462%  = QportInstall00, USB\VID_05C6&PID_9146&MI_02
 %QTIDevice91466%  = QportInstall00, USB\VID_05C6&PID_9146&MI_06
+%QTIDevice91440%  = QportInstall00, USB\VID_05C6&PID_9144&MI_00
+%QTIDevice91441%  = QportInstall00, USB\VID_05C6&PID_9144&MI_01
 
 [QTISerialPort.NTamd64.6.1]
 %QTIDevice00% = QportInstall00, USB\VID_05C6&PID_3197&MI_01
@@ -1003,6 +1005,8 @@ ExcludeFromSelect = *
 %QTIDevice912D5%  = QportInstall00, USB\VID_05C6&PID_912D&MI_05
 %QTIDevice91462%  = QportInstall00, USB\VID_05C6&PID_9146&MI_02
 %QTIDevice91466%  = QportInstall00, USB\VID_05C6&PID_9146&MI_06
+%QTIDevice91440%  = QportInstall00, USB\VID_05C6&PID_9144&MI_00
+%QTIDevice91441%  = QportInstall00, USB\VID_05C6&PID_9144&MI_01
 
 [QTISerialPort.NTx86.10.0]
 %QTIDevice00% = QportInstall00, USB\VID_05C6&PID_3197&MI_01
@@ -1477,6 +1481,8 @@ ExcludeFromSelect = *
 %QTIDevice912D5%  = QportInstall00, USB\VID_05C6&PID_912D&MI_05
 %QTIDevice91462%  = QportInstall00, USB\VID_05C6&PID_9146&MI_02
 %QTIDevice91466%  = QportInstall00, USB\VID_05C6&PID_9146&MI_06
+%QTIDevice91440%  = QportInstall00, USB\VID_05C6&PID_9144&MI_00
+%QTIDevice91441%  = QportInstall00, USB\VID_05C6&PID_9144&MI_01
 
 [QTISerialPort.NTamd64.10.0]
 %QTIDevice00% = QportInstall00, USB\VID_05C6&PID_3197&MI_01
@@ -1950,6 +1956,8 @@ ExcludeFromSelect = *
 %QTIDevice912D5%  = QportInstall00, USB\VID_05C6&PID_912D&MI_05
 %QTIDevice91462%  = QportInstall00, USB\VID_05C6&PID_9146&MI_02
 %QTIDevice91466%  = QportInstall00, USB\VID_05C6&PID_9146&MI_06
+%QTIDevice91440%  = QportInstall00, USB\VID_05C6&PID_9144&MI_00
+%QTIDevice91441%  = QportInstall00, USB\VID_05C6&PID_9144&MI_01
 
 [QTISerialPort.NTarm.10.0]
 %QTIDevice00% = QportInstall05, USB\VID_05C6&PID_3197&MI_01
@@ -2423,6 +2431,8 @@ ExcludeFromSelect = *
 %QTIDevice912D5%  = QportInstall00, USB\VID_05C6&PID_912D&MI_05
 %QTIDevice91462%  = QportInstall05, USB\VID_05C6&PID_9146&MI_02
 %QTIDevice91466%  = QportInstall05, USB\VID_05C6&PID_9146&MI_06
+%QTIDevice91440%  = QportInstall05, USB\VID_05C6&PID_9144&MI_00
+%QTIDevice91441%  = QportInstall05, USB\VID_05C6&PID_9144&MI_01
 
 [QTISerialPort.NTarm64.10.0]
 %QTIDevice00% = QportInstall05, USB\VID_05C6&PID_3197&MI_01
@@ -2895,6 +2905,8 @@ ExcludeFromSelect = *
 %QTIDevice913C0%  = QportInstall00, USB\VID_05C6&PID_913C&MI_00
 %QTIDevice91462%  = QportInstall05, USB\VID_05C6&PID_9146&MI_02
 %QTIDevice91466%  = QportInstall05, USB\VID_05C6&PID_9146&MI_06
+%QTIDevice91440%  = QportInstall05, USB\VID_05C6&PID_9144&MI_00
+%QTIDevice91441%  = QportInstall05, USB\VID_05C6&PID_9144&MI_01
 
 [QportInstall00.NT]
 CopyFiles=QTIUsbDriverFiles
@@ -3458,3 +3470,5 @@ QTIDevice912C5 = "QTI IPC Router 912C"
 QTIDevice912D5 = "QTI IPC Router 912D"
 QTIDevice91462 = "QTI HS-USB Diagnostics 9146"
 QTIDevice91466 = "QTI HS-USB NMEA 9146"
+QTIDevice91440 = "QTI HS-USB MSM Diagnostics 9144"
+QTIDevice91441 = "QTI HS-USB MDM Diagnostics 9144"
