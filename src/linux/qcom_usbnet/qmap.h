@@ -1,5 +1,5 @@
 /*
-    Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
     SPDX-License-Identifier: BSD-3-Clause
 */
 
@@ -14,21 +14,21 @@
 #define ETH_TYPE_IPV6 0x86DD
 
 typedef struct _QTI_ETH_HDR {
-    unsigned char DstMacAddress[ETH_ALEN];
-    unsigned char SrcMacAddress[ETH_ALEN];
-    unsigned short EtherType;
+	unsigned char DstMacAddress[ETH_ALEN];
+	unsigned char SrcMacAddress[ETH_ALEN];
+	unsigned short EtherType;
 } __aligned(1) QTI_ETH_HDR, *PQTI_ETH_HDR;
 
 typedef struct _QTI_ARP_HDR {
-   unsigned short HardwareType;
-   unsigned short ProtocolType;
-   unsigned char HLEN;        // length of HA  (6)
-   unsigned char PLEN;        // length of IP  (4)
-   unsigned short Operation;
-   unsigned char SenderHA[ETH_ALEN];  // 6
-   unsigned long SenderIP;
-   unsigned char TargetHA[ETH_ALEN];  // 6
-   unsigned long TargetIP;
+	unsigned short HardwareType;
+	unsigned short ProtocolType;
+	unsigned char HLEN;        // length of HA  (6)
+	unsigned char PLEN;        // length of IP  (4)
+	unsigned short Operation;
+	unsigned char SenderHA[ETH_ALEN];  // 6
+	unsigned long SenderIP;
+	unsigned char TargetHA[ETH_ALEN];  // 6
+	unsigned long TargetIP;
 } __aligned(1) QTI_ARP_HDR, *PQTI_ARP_HDR;
 
 typedef struct qmap_hdr {
@@ -43,42 +43,42 @@ typedef struct qmap_hdr {
 	unsigned char pad_len:6;
 #endif
 #endif
-   unsigned char cd_rsvd_pad;
-   unsigned char mux_id;
-   unsigned short pkt_len;
+	unsigned char cd_rsvd_pad;
+	unsigned char mux_id;
+	unsigned short pkt_len;
 }  __aligned(1) qmap_t, __attribute__ ((aligned(1)))*qmap_p;
 
 typedef struct qmap_ipv4_header {
 #ifdef LITTLE_ENDIAN
-   unsigned char ihl:4;
-   unsigned char version:4;
-   unsigned char ecn:2;
-   unsigned char dscp:6;
+	unsigned char ihl:4;
+	unsigned char version:4;
+	unsigned char ecn:2;
+	unsigned char dscp:6;
 #else
-   unsigned char version:4;
-   unsigned char ihl:4;
-   unsigned char dscp:6;
-   unsigned char ecn:2;
+	unsigned char version:4;
+	unsigned char ihl:4;
+	unsigned char dscp:6;
+	unsigned char ecn:2;
 #endif
-   unsigned short total_length;
-   unsigned short identification;
-   unsigned short fragment_offset;
-   unsigned char ttl;
-   unsigned char protocol;
-   unsigned short header_checksum;
-   unsigned int src_address;
-   unsigned int dst_address;
+	unsigned short total_length;
+	unsigned short identification;
+	unsigned short fragment_offset;
+	unsigned char ttl;
+	unsigned char protocol;
+	unsigned short header_checksum;
+	unsigned int src_address;
+	unsigned int dst_address;
 } __aligned(1) *qmap_ipv4_header_t;
 
 typedef struct qmap_ipv6_header {
-   unsigned int version:4;
-   unsigned int traffic_class:8;
-   unsigned int flow_label:20;
-   unsigned short length;
-   unsigned char next_header;
-   unsigned char hop_limit;
-   unsigned char src_address[16];
-   unsigned char dst_address[16];
+	unsigned int version:4;
+	unsigned int traffic_class:8;
+	unsigned int flow_label:20;
+	unsigned short length;
+	unsigned char next_header;
+	unsigned char hop_limit;
+	unsigned char src_address[16];
+	unsigned char dst_address[16];
 } __aligned(1) *qmap_ipv6_header_t;
 
 void qmap_mux(struct sk_buff *skb, sGobiUSBNet *pGobiNet, int data_offset);

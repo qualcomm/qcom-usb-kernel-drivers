@@ -1,5 +1,5 @@
 /*
-    Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
     SPDX-License-Identifier: BSD-3-Clause
 */
 
@@ -38,13 +38,13 @@
 #define QTIDEV_INF_CLASS_USB_STR     "USB"   /**< For QDSS entry   */
 
 typedef enum {
-   QC_LOG_LVL_DATA = 10, /** All type of log messages*/
-   QC_LOG_LVL_DBG = 20,
-   QC_LOG_LVL_INFO = 30,
-   QC_LOG_LVL_WARN = 40,
-   QC_LOG_LVL_ERR = 50,
-   QC_LOG_LVL_EXCEPTION = 60,
-   QC_LOG_LVL_FATAL = 70 /** Only Fatal error messages*/
+	QC_LOG_LVL_DATA = 10, /** All type of log messages*/
+	QC_LOG_LVL_DBG = 20,
+	QC_LOG_LVL_INFO = 30,
+	QC_LOG_LVL_WARN = 40,
+	QC_LOG_LVL_ERR = 50,
+	QC_LOG_LVL_EXCEPTION = 60,
+	QC_LOG_LVL_FATAL = 70 /** Only Fatal error messages*/
 } QC_LogLevel;
 
 /**
@@ -52,24 +52,24 @@ typedef enum {
  */
 
 #define QC_LOG(KERN_LVL, DEV_CONTEXT, format, lvl, ver_num, args...)  { \
-	    if (DEV_CONTEXT && (DEV_CONTEXT->debug == 1 || DEV_CONTEXT->debug == 0xFF) && (DEV_CONTEXT->logLevel <= lvl)) {\
+	if (DEV_CONTEXT && (DEV_CONTEXT->debug == 1 || DEV_CONTEXT->debug == 0xFF) && (DEV_CONTEXT->logLevel <= lvl)) {\
 		printk(KERN_LVL "%s: %s:%d %s "format, DEV_CONTEXT->mdeviceName, __func__, __LINE__, ver_num, ##args) ;\
-	    } \
-	    else if (DEV_CONTEXT == NULL) {\
+	} \
+	else if (DEV_CONTEXT == NULL) {\
 		printk(KERN_ERR "%s:%d %s "format, __func__, __LINE__, ver_num, ##args) ; } \
-	    }
+}
 
 #define QC_GLOBAL(format, args...)    { \
 	if (debug_g == 1) \
-	    printk(KERN_INFO "%s:%d "format, __func__, __LINE__, ##args) ;\
-    }
+	printk(KERN_INFO "%s:%d "format, __func__, __LINE__, ##args) ;\
+}
 
 #define QC_LOG_GLOBAL(format, args...)    QC_GLOBAL(format, ## args)
 
 #define QC_AGGR(format, args...)    { \
 	if (debug_aggr == 1) \
-	    printk(KERN_ALERT " "format, ##args) ;\
-    }
+	printk(KERN_ALERT " "format, ##args) ;\
+}
 
 #define QC_LOG_AGGR(format, args...)    QC_AGGR(format, ## args)
 /**
@@ -113,49 +113,49 @@ typedef enum {
  * @brief           QTIdev device type Info
  */
 typedef enum {
-    QTIDEV_INF_TYPE_TRACE_IN,    /**< Type QDSS Trace/ Bulk in   */
-    QTIDEV_INF_TYPE_DPL,         /**< Type QDSS DPL/ Bulk in     */
-    QTIDEV_INF_TYPE_BULK,        /**< Type QDSS Bulk             */
-    /* @note : After extracting data from INF file
+	QTIDEV_INF_TYPE_TRACE_IN,    /**< Type QDSS Trace/ Bulk in   */
+	QTIDEV_INF_TYPE_DPL,         /**< Type QDSS DPL/ Bulk in     */
+	QTIDEV_INF_TYPE_BULK,        /**< Type QDSS Bulk             */
+	/* @note : After extracting data from INF file
      *         we only get the info whether the device is 'DPL (or) Bulk'
      *         need to extract further for 'Bulk in/out'/ 'Trace', based
      *         on number of endpoints
      */
-    QTIDEV_INF_TYPE_BULK_IN_OUT, /**< Type QDSS Bulk In Out  */
-    QTIDEV_INF_TYPE_LPC,         /**< Type LPC Bulk In Out   */
-    QTIDEV_INF_TYPE_UNKNOWN      /**< Unknown QDSS Type      */
+	QTIDEV_INF_TYPE_BULK_IN_OUT, /**< Type QDSS Bulk In Out  */
+	QTIDEV_INF_TYPE_LPC,         /**< Type LPC Bulk In Out   */
+	QTIDEV_INF_TYPE_UNKNOWN      /**< Unknown QDSS Type      */
 } QTIdevtype;
 
 /**
  * @brief           device Class Info (ex: Net, Modem ..etc)
  */
 typedef enum {
-    QTIDEV_INF_CLASS_NET = 0,    /**< For WWan entry     */
-    QTIDEV_INF_CLASS_MODEM,      /**< For Dun entry      */
-    QTIDEV_INF_CLASS_PORTS,      /**< For Ports entry    */
-    QTIDEV_INF_CLASS_USB,        /**< For QDSS entry     */
-    QTIDEV_INF_CLASS_UNKNOWN     /**< Unknown Class Type */
+	QTIDEV_INF_CLASS_NET = 0,    /**< For WWan entry     */
+	QTIDEV_INF_CLASS_MODEM,      /**< For Dun entry      */
+	QTIDEV_INF_CLASS_PORTS,      /**< For Ports entry    */
+	QTIDEV_INF_CLASS_USB,        /**< For QDSS entry     */
+	QTIDEV_INF_CLASS_UNKNOWN     /**< Unknown Class Type */
 } deviceClass;
 
 typedef enum {
-    QTIDEV_INF_VERSION = 0,      /**< Inf 'version' info     */
-    QTIDEV_INF_MANUFACTURER,     /**< Inf 'manufacturer' info*/
-    QTIDEV_INF_DEVICE_INFO,      /**< Inf 'device info' info */
-    QTIDEV_INF_STRING,           /**< Inf 'string' info      */
-    QTIDEV_INF_UNKNOWN           /**< Unknown Section        */
+	QTIDEV_INF_VERSION = 0,      /**< Inf 'version' info     */
+	QTIDEV_INF_MANUFACTURER,     /**< Inf 'manufacturer' info*/
+	QTIDEV_INF_DEVICE_INFO,      /**< Inf 'device info' info */
+	QTIDEV_INF_STRING,           /**< Inf 'string' info      */
+	QTIDEV_INF_UNKNOWN           /**< Unknown Section        */
 } sectionInfo_t;
 
 typedef struct _devInfo {
-    QTIdevtype       mDevType;                     /**< Device type */
-    char            mpKey[QTIDEV_INF_MAX_KEY_SIZE]; /**< device friendly name */
-    int             mVid_pid_iface[3];            /**< VID/PID/INT          */
+	QTIdevtype       mDevType;                     /**< Device type */
+	char            mpKey[QTIDEV_INF_MAX_KEY_SIZE]; /**< device friendly name */
+	int             mVid_pid_iface[3];            /**< VID/PID/INT          */
 } devInfo_t;
 
 typedef struct _fileInfo {
-    deviceClass         mClass;     /**< INF/Config file class  */
-    unsigned int        mLength;    /**< Number of devices can occupy */
-    unsigned int        mNumResp;   /**< Number of devices present */
-    struct _devInfo     mDevInfo[0];
+	deviceClass         mClass;     /**< INF/Config file class  */
+	unsigned int        mLength;    /**< Number of devices can occupy */
+	unsigned int        mNumResp;   /**< Number of devices present */
+	struct _devInfo     mDevInfo[0];
 } fileInfo_t;
 
 /**

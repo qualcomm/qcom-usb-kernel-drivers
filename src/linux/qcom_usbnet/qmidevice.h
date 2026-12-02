@@ -1,5 +1,5 @@
 /*
-    Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
     SPDX-License-Identifier: BSD-3-Clause
 */
 
@@ -20,27 +20,27 @@ bool IsDeviceValid(sGobiUSBNet * pDev);
 
 // Print Hex data, for debug purposes
 void PrintHex(
-   const void *pBuffer,
-   u16            bufSize);
+const void *pBuffer,
+u16            bufSize);
 void PrintHex_RX(
-   void *pBuffer,
-   u16            bufSize);
+void *pBuffer,
+u16            bufSize);
 
 
 // Sets mDownReason and turns carrier off
 void GobiSetDownReason(
-   sGobiUSBNet * pDev,
-   u8                 reason);
+sGobiUSBNet * pDev,
+u8                 reason);
 
 // Clear mDownReason and may turn carrier on
 void GobiClearDownReason(
-   sGobiUSBNet * pDev,
-   u8                 reason);
+sGobiUSBNet * pDev,
+u8                 reason);
 
 // Tests mDownReason and returns whether reason is set
 bool GobiTestDownReason(
-   sGobiUSBNet * pDev,
-   u8                 reason);
+sGobiUSBNet * pDev,
+u8                 reason);
 
 /*=========================================================================*/
 // Driver level asynchronous read functions
@@ -70,37 +70,37 @@ void KillRead(sGobiUSBNet *pDev);
 // Start asynchronous read
 //     Reading client's data store, not device
 int ReadAsync(
-   sGobiUSBNet *pDev,
-   u16                clientID,
-   u16                transactionID,
-   void               (*pCallback)(sGobiUSBNet *, u16, void *, sQMIDev *),
-   void *pData,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                clientID,
+u16                transactionID,
+void               (*pCallback)(sGobiUSBNet *, u16, void *, sQMIDev *),
+void *pData,
+sQMIDev *QMIDev);
 
 // Notification function for synchronous read
 void UpSem(
-   sGobiUSBNet *pDev,
-   u16                clientID,
-   void *pData,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                clientID,
+void *pData,
+sQMIDev *QMIDev);
 
 // Start synchronous read
 //     Reading client's data store, not device
 int ReadSync(
-   sGobiUSBNet *pDev,
-   void **ppOutBuffer,
-   u16                clientID,
-   u16                transactionID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+void **ppOutBuffer,
+u16                clientID,
+u16                transactionID,
+sQMIDev *QMIDev);
 
 // Start synchronous read with timeout
 //     Reading client's data store, not device
 int ReadSyncTimeout(
-   sGobiUSBNet *pDev,
-   void **ppOutBuffer,
-   u16                clientID,
-   u16                transactionID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+void **ppOutBuffer,
+u16                clientID,
+u16                transactionID,
+sQMIDev *QMIDev);
 
 
 // Write callback
@@ -108,11 +108,11 @@ void WriteSyncCallback(struct urb *pWriteURB);
 
 // Start synchronous write
 int WriteSync(
-   sGobiUSBNet *pDev,
-   char *pInWriteBuffer,
-   int                size,
-   u16                clientID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+char *pInWriteBuffer,
+int                size,
+u16                clientID,
+sQMIDev *QMIDev);
 
 /*=========================================================================*/
 // Internal memory management functions
@@ -120,70 +120,70 @@ int WriteSync(
 
 // Create client and allocate memory
 int GetClientID(
-   sGobiUSBNet *pDev,
-   u8                 serviceType,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u8                 serviceType,
+sQMIDev *QMIDev);
 
 // Release client and free memory
 void ReleaseClientID(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+sQMIDev *QMIDev);
 
 // Find this client's memory
 sClientMemList *FindClientMem(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+sQMIDev *QMIDev);
 
 // Add Data to this client's ReadMem list
 bool AddToReadMemList(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   u16                  transactionID,
-   void *pData,
-   u16                  dataSize,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+u16                  transactionID,
+void *pData,
+u16                  dataSize,
+sQMIDev *QMIDev);
 
 // Remove data from this client's ReadMem list if it matches
 // the specified transaction ID.
 bool PopFromReadMemList(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   u16                  transactionID,
-   void **ppData,
-   u16 *pDataSize,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+u16                  transactionID,
+void **ppData,
+u16 *pDataSize,
+sQMIDev *QMIDev);
 
 // Add Notify entry to this client's notify List
 bool AddToNotifyList(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   u16                  transactionID,
-   void                 (*pNotifyFunct)(sGobiUSBNet *, u16, void *, sQMIDev *QMIDev),
-   void *pData,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+u16                  transactionID,
+void                 (*pNotifyFunct)(sGobiUSBNet *, u16, void *, sQMIDev *QMIDev),
+void *pData,
+sQMIDev *QMIDev);
 
 // Remove first Notify entry from this client's notify list
 //    and Run function
 bool NotifyAndPopNotifyList(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   u16                  transactionID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+u16                  transactionID,
+sQMIDev *QMIDev);
 
 // Add URB to this client's URB list
 bool AddToURBList(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   struct urb *pURB,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+struct urb *pURB,
+sQMIDev *QMIDev);
 
 // Remove URB from this client's URB list
 struct urb *PopFromURBList(
-   sGobiUSBNet *pDev,
-   u16                  clientID,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                  clientID,
+sQMIDev *QMIDev);
 
 /*=========================================================================*/
 // Userspace wrappers
@@ -191,38 +191,38 @@ struct urb *PopFromURBList(
 
 // Userspace open
 int UserspaceOpen(
-   struct inode *pInode,
-   struct file *pFilp);
+struct inode *pInode,
+struct file *pFilp);
 
 // Userspace ioctl
 int UserspaceIOCTL(
-   struct inode *pUnusedInode,
-   struct file *pFilp,
-   unsigned int      cmd,
-   unsigned long     arg);
+struct inode *pUnusedInode,
+struct file *pFilp,
+unsigned int      cmd,
+unsigned long     arg);
 
 // Userspace close
 int UserspaceClose(
-   struct file *pFilp,
-   fl_owner_t          unusedFileTable);
+struct file *pFilp,
+fl_owner_t          unusedFileTable);
 
 // Userspace read (synchronous)
 ssize_t UserspaceRead(
-   struct file *pFilp,
-   char __user *pBuf,
-   size_t               size,
-   loff_t *pUnusedFpos);
+struct file *pFilp,
+char __user *pBuf,
+size_t               size,
+loff_t *pUnusedFpos);
 
 // Userspace write (synchronous)
 ssize_t UserspaceWrite(
-   struct file *pFilp,
-   const char __user *pBuf,
-   size_t               size,
-   loff_t *pUnusedFpos);
+struct file *pFilp,
+const char __user *pBuf,
+size_t               size,
+loff_t *pUnusedFpos);
 
 unsigned int UserspacePoll(
-   struct file *pFilp,
-   struct poll_table_struct *pPollTable);
+struct file *pFilp,
+struct poll_table_struct *pPollTable);
 
 /*=========================================================================*/
 // Initializer and destructor
@@ -243,15 +243,15 @@ void sysfs_destroy(sGobiUSBNet *dev);
 
 // Check if QMI is ready for use
 bool QMIReady(
-   sGobiUSBNet *pDev,
-   u32                timeout);
+sGobiUSBNet *pDev,
+u32                timeout);
 
 // QMI WDS callback function
 void QMIWDSCallback(
-   sGobiUSBNet *pDev,
-   u16                clientID,
-   void *pData,
-   sQMIDev *QMIDev);
+sGobiUSBNet *pDev,
+u16                clientID,
+void *pData,
+sQMIDev *QMIDev);
 
 // Fire off reqests and start async read for QMI WDS callback
 int SetupQMIWDSCallback(sGobiUSBNet *pDev, sQMIDev *QMIDev);
