@@ -6,7 +6,7 @@ The project is organized to facilitate easy compilation, testing, and integratio
 ## Key Features
 
 - Supports Windows and Linux platforms.
-- Supports X64/X86/ARM64 architectures.
+- Supports x64/ARM64 Windows drivers and x86/x64/ARM64 user-mode tools.
 - WHQL-certified on the latest Windows operating systems.
 - Compatible with Qualcomm tools like QUTS, QXDM, PCAT, and more.
 - Compatible with terminal emulators like PuTTY and Tera Term.
@@ -41,15 +41,18 @@ The project is organized to facilitate easy compilation, testing, and integratio
    ```bash
    cd build
    ```
-3. Run the build script with the `--no_sign_required` flag:
+3. Build the drivers:
    ```bash
-   build_drivers.bat --no_sign_required
+   build_drivers.bat
+   ```
+4. Build the tools and driver installers, skipping the attestation signature check for local testing:
+   ```bash
+   build_installer.bat --no_sign_required
    ```
 
-This will build the drivers and tools for all supported architectures (x86, x64, arm64) and produce a self-contained installer executable for each:
+Windows drivers are built for x64 and ARM64 only. User-mode tools retain x86, x64 and ARM64 support, including the existing x86 fallback for tools without native 64-bit configurations. Driver installers are generated for x64 and ARM64:
 
 ```
-build\target\qcom_usb_kernel_drivers_x86.exe
 build\target\qcom_usb_kernel_drivers_x64.exe
 build\target\qcom_usb_kernel_drivers_arm64.exe
 ```
