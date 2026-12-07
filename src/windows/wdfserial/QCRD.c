@@ -671,11 +671,9 @@ void QCRD_ReadRequestHandlerThread
                                     }
                                     else
                                     {
-                                        status = WdfRequestForwardToIoQueue
-                                        (
-                                            pendingTimeoutRequest,
-                                            pDevContext->TimeoutReadQueue
-                                        );
+                                        // Return to the head of the manual queue it came from.
+                                        // ForwardToIoQueue cannot target the request's current queue.
+                                        status = WdfRequestRequeue(pendingTimeoutRequest);
                                         if (!NT_SUCCESS(status))
                                         {
                                             KeCancelTimer(&pDevContext->ReadTimer);
