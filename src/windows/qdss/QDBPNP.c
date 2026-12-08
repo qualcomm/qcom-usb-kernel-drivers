@@ -139,6 +139,9 @@ NTSTATUS QDBPNP_EvtDriverDeviceAdd
     // PrepareHW bails early, and a live lock must never be re-initialized.
     KeInitializeSpinLock(&pDevContext->RxLock);
 
+    // QDSS ring producers (read completions) take this queued lock, never readers
+    KeInitializeSpinLock(&pDevContext->QdssWriteLock);
+
     // Serializes QDSS reader start/stop between file open/close and D0Entry/D0Exit
     {
         WDF_OBJECT_ATTRIBUTES lockAttrib;

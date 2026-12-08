@@ -204,6 +204,7 @@ typedef struct _DEVICE_CONTEXT
     LONG                          RxCount;
     LONG                          TxCount;
     KSPIN_LOCK                    RxLock;
+    KSPIN_LOCK                    QdssWriteLock;   // QDSS producers only: one ring writer at a time (queued lock)
     ULONG                         NumOfRxReqs;
     ULONG                         FunctionType;
     ULONG                         IoFailureThreshold;

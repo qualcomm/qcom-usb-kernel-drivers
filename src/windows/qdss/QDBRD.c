@@ -14,7 +14,7 @@ GENERAL DESCRIPTION
 
 // Forward declarations for QDSS ring helpers
 VOID QdssServicePendingReads(PDEVICE_CONTEXT pDevContext);
-static VOID QdssRingWriteLocked(PDEVICE_CONTEXT pDevContext, PVOID Src, ULONG Len);
+static VOID QdssRingWrite(PDEVICE_CONTEXT pDevContext, PVOID Src, ULONG Len);
 static VOID QdssSchedulePoll(PDEVICE_CONTEXT pDevContext);
 
 #ifdef EVENT_TRACING
@@ -143,8 +143,7 @@ static VOID QdssSchedulePoll(PDEVICE_CONTEXT pDevContext)
         return;
     }
 
-    // Check+start under RxLock: cleanup sets DeviceRemoval under it before WdfTimerStop,
-    // so the timer can never be restarted after it has been stopped.
+    // Check and start under RxLock so the timer cannot restart after cleanup stops it
     KeAcquireSpinLock(&pDevContext->RxLock, &level);
     if (pDevContext->DeviceRemoval == FALSE)
     {
@@ -166,10 +165,7 @@ VOID QDBRD_QdssStopPolling(PDEVICE_CONTEXT pDevContext)
 }
 
 
-// QDSS: KMDF keeps IO_REQ_NUM_RX reads of 128 KB posted on TraceIN. The pipe target is
-// started and stopped only by QDBRD_QdssUpdateReader (TRACE handle open AND device in D0).
-// Ordering ASSUMPTION (not a documented KMDF guarantee): completions for one bulk IN
-// endpoint are delivered in submission order, so blocks enter the ring in stream order.
+// Configure KMDF continuous reader (4 x 128 KB); assumes in-order completions per endpoint.
 NTSTATUS QDBRD_QdssConfigReader(PDEVICE_CONTEXT pDevContext)
 {
     WDF_USB_CONTINUOUS_READER_CONFIG readerConfig;
@@ -211,9 +207,7 @@ static VOID QdssRingFlush(PDEVICE_CONTEXT pDevContext)
     KeReleaseSpinLock(&pDevContext->RxLock, level);
 }
 
-// PASSIVE_LEVEL. Single place that starts/stops the QDSS reader. It runs only while a
-// TRACE handle is open AND the device is in D0. OpenDelta: +1 on open, -1 on close, 0 for
-// power changes. The ring is flushed on the first open and after the last close.
+// Start/stop reader: runs only while a TRACE handle is open and in D0; flushes ring per session.
 NTSTATUS QDBRD_QdssUpdateReader(PDEVICE_CONTEXT pDevContext, LONG OpenDelta)
 {
     NTSTATUS    ntStatus = STATUS_SUCCESS;
@@ -287,7 +281,6 @@ VOID QDBRD_QdssReadComplete
 )
 {
     PDEVICE_CONTEXT pDevContext = (PDEVICE_CONTEXT)Context;
-    KIRQL           ringLevel;
 
     UNREFERENCED_PARAMETER(Pipe);
 
@@ -302,9 +295,8 @@ VOID QDBRD_QdssReadComplete
     // 32-bit on purpose: legacy IOCTL ABI field (wraps at 4 GB, as before)
     InterlockedExchangeAdd((volatile LONG *)&pDevContext->Stats.BytesDrained, (LONG)NumBytesTransferred);
 
-    KeAcquireSpinLock(&pDevContext->RxLock, &ringLevel);
-    QdssRingWriteLocked(pDevContext, WdfMemoryGetBuffer(Buffer, NULL), (ULONG)NumBytesTransferred);
-    KeReleaseSpinLock(&pDevContext->RxLock, ringLevel);
+    // Copy into the ring (no RxLock held during the copy)
+    QdssRingWrite(pDevContext, WdfMemoryGetBuffer(Buffer, NULL), (ULONG)NumBytesTransferred);
 
     QDB_DbgPrint(QDB_DBG_MASK_READ, QDB_DBG_LEVEL_TRACE,
         ("<%s> QDBRD_QdssReadComplete: %uB (ring %uB)\n", pDevContext->PortName,
@@ -313,9 +305,7 @@ VOID QDBRD_QdssReadComplete
     QdssServicePendingReads(pDevContext);
 }
 
-// Continuous-reader failure (PASSIVE_LEVEL). TRUE: KMDF resets the pipe and restarts the
-// readers. FALSE: reading stays stopped until the reader is restarted, i.e. the last TRACE
-// handle closes and a new one opens, or the device leaves and re-enters D0.
+// Reader failure: TRUE retries with pipe reset, FALSE stops until handle reopen or D0 cycle.
 BOOLEAN QDBRD_QdssReadersFailed
 (
     WDFUSBPIPE  Pipe,
@@ -365,38 +355,62 @@ VOID QDBRD_QdssPollTimer(WDFTIMER Timer)
     QdssServicePendingReads(pDevContext);
 }
 
-// Append Len bytes to the QDSS ring; caller holds RxLock. Overflow drops the whole block.
-static VOID QdssRingWriteLocked(PDEVICE_CONTEXT pDevContext, PVOID Src, ULONG Len)
+// Append a block to the ring (drop if full); copy runs outside RxLock, writers serialized by QdssWriteLock.
+static VOID QdssRingWrite(PDEVICE_CONTEXT pDevContext, PVOID Src, ULONG Len)
 {
-    ULONG firstSeg;
+    KLOCK_QUEUE_HANDLE writeHandle;
+    KIRQL              ringLevel;
+    ULONG              head = 0;
+    ULONG              firstSeg;
+    BOOLEAN            fits = FALSE;
 
-    if ((pDevContext->QdssRingBuf == NULL) || (Len == 0))
+    if (Len == 0)
     {
         return;
     }
 
-    // Reserved bytes are mid-copy by an unlocked consumer: not free space.
-    if (pDevContext->QdssRingUsed + pDevContext->QdssRingReserved + Len >
-        pDevContext->QdssRingBufSize)
+    KeAcquireInStackQueuedSpinLock(&pDevContext->QdssWriteLock, &writeHandle);
+
+    // Check space and get head; reserved bytes count as used
+    KeAcquireSpinLock(&pDevContext->RxLock, &ringLevel);
+    if (pDevContext->QdssRingBuf != NULL)
     {
-        // Under RxLock here, so plain arithmetic is safe
-        pDevContext->Stats.BytesDropped += Len;
-        pDevContext->Stats.NumRingOverruns++;
-        QDB_DbgPrint(QDB_DBG_MASK_READ, QDB_DBG_LEVEL_ERROR,
-            ("<%s> QdssRingWriteLocked: ring full, dropped %uB (total %I64uB / %u overruns)\n",
-            pDevContext->PortName, Len,
-            pDevContext->Stats.BytesDropped, pDevContext->Stats.NumRingOverruns));
-        return;
+        if (pDevContext->QdssRingUsed + pDevContext->QdssRingReserved + Len <=
+            pDevContext->QdssRingBufSize)
+        {
+            fits = TRUE;
+            head = pDevContext->QdssRingHead;
+        }
+        else
+        {
+            pDevContext->Stats.BytesDropped += Len;
+            pDevContext->Stats.NumRingOverruns++;
+            QDB_DbgPrint(QDB_DBG_MASK_READ, QDB_DBG_LEVEL_ERROR,
+                ("<%s> QdssRingWrite: ring full, dropped %uB (total %I64uB / %u overruns)\n",
+                pDevContext->PortName, Len,
+                pDevContext->Stats.BytesDropped, pDevContext->Stats.NumRingOverruns));
+        }
+    }
+    KeReleaseSpinLock(&pDevContext->RxLock, ringLevel);
+
+    if (fits)
+    {
+        // Copy without RxLock: space is not yet visible to readers
+        firstSeg = min(Len, pDevContext->QdssRingBufSize - head);
+        RtlCopyMemory(pDevContext->QdssRingBuf + head, Src, firstSeg);
+        if (Len > firstSeg)
+        {
+            RtlCopyMemory(pDevContext->QdssRingBuf, (PUCHAR)Src + firstSeg, Len - firstSeg);
+        }
+
+        // Publish the new bytes to readers
+        KeAcquireSpinLock(&pDevContext->RxLock, &ringLevel);
+        pDevContext->QdssRingHead = (head + Len) % pDevContext->QdssRingBufSize;
+        pDevContext->QdssRingUsed += Len;
+        KeReleaseSpinLock(&pDevContext->RxLock, ringLevel);
     }
 
-    firstSeg = min(Len, pDevContext->QdssRingBufSize - pDevContext->QdssRingHead);
-    RtlCopyMemory(pDevContext->QdssRingBuf + pDevContext->QdssRingHead, Src, firstSeg);
-    if (Len > firstSeg)
-    {
-        RtlCopyMemory(pDevContext->QdssRingBuf, (PUCHAR)Src + firstSeg, Len - firstSeg);
-    }
-    pDevContext->QdssRingHead = (pDevContext->QdssRingHead + Len) % pDevContext->QdssRingBufSize;
-    pDevContext->QdssRingUsed += Len;
+    KeReleaseInStackQueuedSpinLock(&writeHandle);
 }
 
 // Drain ring -> parked QDSS TRACE reads. Bounded so we cannot spin at DISPATCH_LEVEL.
@@ -462,8 +476,7 @@ VOID QdssServicePendingReads(PDEVICE_CONTEXT pDevContext)
             break;
         }
 
-        // Reserve under the lock, copy outside it: no 128 KB memcpy at DISPATCH_LEVEL
-        // while holding RxLock. QdssRingReserved keeps the producer off these bytes.
+        // Reserve under the lock, copy outside it; reserved bytes are protected from the writer
         copyLen  = (ULONG)min(pDevContext->QdssRingUsed, (ULONG)appLen);
         tail     = pDevContext->QdssRingTail;
         firstSeg = min(copyLen, pDevContext->QdssRingBufSize - tail);
@@ -601,10 +614,7 @@ VOID QDBRD_IoRead
         return;
     }
 
-    // QDSS TRACE path: serve inline when the ring has data (parking every read
-    // costs a round trip that throttles the app); park only when it is empty.
-    // Stream order is guaranteed only with ONE outstanding read per TRACE handle:
-    // RxQueue dispatches in parallel, so overlapped reads may complete out of issue order.
+    // QDSS TRACE: serve from ring or park; order guaranteed only with one outstanding read per handle
     if ((pDevContext->FunctionType == QDB_FUNCTION_TYPE_QDSS) &&
         (fileContext->Type == QDB_FILE_TYPE_TRACE))
     {
