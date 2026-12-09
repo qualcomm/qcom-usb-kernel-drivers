@@ -735,7 +735,7 @@ int GobiOpen(
       context->MyPort = pPort;
       if (pPort->port.tty != NULL)
       {
-         strncpy(context->PortName, pPort->port.tty->name, (GOBI_PORT_NAME_LEN-1));
+         strscpy(context->PortName, pPort->port.tty->name, GOBI_PORT_NAME_LEN);
       }
    }
 
