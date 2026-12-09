@@ -4247,17 +4247,10 @@ void DeregisterQMIDevice( sGobiUSBNet * pDev )
    
     /* Release lock */
 
-   raw_spin_lock_irqsave(&pDev->mProcessIndData.mpResponseReadSem->lock, flags);
-	   if ( !list_empty(&pDev->mProcessIndData.mpResponseReadSem->wait_list) ) {
-         raw_spin_unlock_irqrestore(&pDev->mProcessIndData.mpResponseReadSem->lock, flags);
-
-         up(pDev->mProcessIndData.mpResponseReadSem);
-
-      } 
-      else {
-         raw_spin_unlock_irqrestore(&pDev->mProcessIndData.mpResponseReadSem->lock, flags);
-         QC_LOG_INFO(GET_QMIDEV(pDev),"ResponseReadSem wait_list empty. UP no required\n");
-      }
+   /* Wake GobiWaitForResponses if it is blocked in down_interruptible() so it can
+    * observe kthread_should_stop(). struct semaphore internals (lock/wait_list) are
+    * not a stable API, so just up() unconditionally instead of peeking at them. */
+   up(pDev->mProcessIndData.mpResponseReadSem);
 
    // kthread_stop signals to gobiwaitforresponse thread and waits for the thread to exit
    if (pDev->pGobiWaitThread) {
