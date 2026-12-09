@@ -3612,7 +3612,7 @@ static int QTIDevUSBProbe(struct usb_interface *interface,
     {
         lpcDevInfo.mDevType = QTIDEV_INF_TYPE_LPC;
         //lpcDevInfo.mDevType = QTIDEV_INF_TYPE_BULK;
-        strncpy(lpcDevInfo.mpKey, QTIDEV_LPC_DEV_NAME, QTIDEV_INF_MAX_KEY_SIZE);
+        strscpy(lpcDevInfo.mpKey, QTIDEV_LPC_DEV_NAME, QTIDEV_INF_MAX_KEY_SIZE);
         lpcDevInfo.mVid_pid_iface[0] = device->descriptor.idVendor;
         lpcDevInfo.mVid_pid_iface[1] = device->descriptor.idProduct;
         lpcDevInfo.mVid_pid_iface[2] = alt->desc.bInterfaceNumber;
