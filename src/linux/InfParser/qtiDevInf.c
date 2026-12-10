@@ -236,13 +236,6 @@ static char* find_chars_or_comment(const char* s, const char* chars)
     return (char*)s;
 }
 
-/* Version of strncpy that ensures dest (size bytes) is null-terminated. */
-static char* strncpy0(char* dest, const char* src, size_t size)
-{
-    strscpy(dest, src, size);
-    return dest;
-}
-
 static void updateVersion(fileInfo_t *pFileInfo, char *key, char *value)
 {
     //QC_LOG_ERR("%s:%d) %s : %s\n", __func__, __LINE__, key, value);
@@ -371,7 +364,7 @@ static void updateDeviceInfo(fileInfo_t *pFileInfo, char *key, char *value)
         idx++;
     }
 
-    strncpy0(newDevInfo->mpKey, key, QTIDEV_INF_MAX_KEY_SIZE);
+    strscpy(newDevInfo->mpKey, key, QTIDEV_INF_MAX_KEY_SIZE);
 
     pFileInfo->mNumResp++;
 
@@ -402,7 +395,7 @@ static void updateDevStringInfo(fileInfo_t *pFileInfo, char *key, char *value)
     /* In case of failure, mostly don't occur */
     if (!strlen(info->mpKey))
     {
-        strncpy0(info->mpKey,
+        strscpy(info->mpKey,
                 QTIDEV_INF_DEFAULT_VENDOR, strlen(QTIDEV_INF_DEFAULT_VENDOR));
     }
 
@@ -458,7 +451,7 @@ static int processData(fileInfo_t *pFileInfo, struct file *filp, bool flag)
             end = find_chars_or_comment(start + 1, QTIDEV_INF_END_SECTION);
             if (*end == QTIDEV_INF_END_SECTION[0]) {
                 *end = '\0';
-                strncpy0(section, start + 1, sizeof(section));
+                strscpy(section, start + 1, sizeof(section));
             } else {
                 QC_LOG_ERR("Invalid Section\n");
                 return -1;
@@ -476,7 +469,7 @@ static int processData(fileInfo_t *pFileInfo, struct file *filp, bool flag)
             } else if (mfgInfo != NULL)
             {
                 tmp = mfgInfo;
-                while (tmp && memcmp(section, tmp->name,QTIDEV_INF_MAX_KEY_SIZE))
+                while (tmp && strcmp(section, tmp->name))
                 {
                     tmp = tmp->next;
                 }
