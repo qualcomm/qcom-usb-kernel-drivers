@@ -774,10 +774,9 @@ VOID QCLOG_NoteTxComplete
         InterlockedIncrement(&pDevContext->LogStats.TxTimeouts);
         if (QcLogTxFailBegin(pDevContext, Status, now, &n))
         {
-            CHAR unread[80];
+            CHAR unread[80] = { 0 };
             LONG txs = pDevContext->LogTxSinceRx;
 
-            unread[0] = 0;
             if (txs > 0)
             {
                 RtlStringCbPrintfA(unread, sizeof(unread), "device has not read %ld earlier writes / %I64d B, ",
@@ -1822,7 +1821,7 @@ static VOID QcLogDecodeEvent(PQCLOG_EVT e, PSTR Out, size_t OutSize)
             PCSTR  name = QcLogIoctlName(e->A);
             PSTR   c = Out;
             size_t r = OutSize;
-            ULONG  v = e->u.V[0];
+            ULONG  v = *e->u.V;  // same as V[0]
 
             if (name != NULL)
             {
