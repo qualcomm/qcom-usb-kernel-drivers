@@ -15,6 +15,7 @@ GENERAL DESCRIPTION
 *====*====*====*====*====*====*====*====*====*====*====*====*====*====*====*/
 
 #include "QCRD.h"
+#include "QCLOG.h"
 #include "QCUTILS.h"
 #include "QCSER.h"
 
@@ -163,6 +164,7 @@ void QCRD_ReadRequestHandlerThread
 
     if (pWaitBlock == NULL)
     {
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "read thread wait block alloc FAILED, device FAILED");
         WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
         bRunning = FALSE;
     }
@@ -205,6 +207,11 @@ void QCRD_ReadRequestHandlerThread
             QCSER_DBG_LEVEL_TRACE,
             ("<%ws> RIRP: QCRD_ReadRequestHandlerThread wakeup from event... status: 0x%x\n", pDevContext->PortName, status)
         );
+        if ((ULONG)status < READ_THREAD_RESUME_EVENT_COUNT)
+        {
+            QCLOG_RecordEvent(pDevContext, QCLOG_EV_RD_THREAD, NULL, STATUS_SUCCESS, (ULONG)status,
+                              (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer), 0, 0);
+        }
         switch (status)
         {
             case READ_THREAD_FILE_CLOSE_EVENT:
@@ -460,6 +467,12 @@ void QCRD_ReadRequestHandlerThread
                             ("<%ws> RIRP: QCRD_ReadRequestHandlerThread device error count at completion: %lu, request: 0x%p, status: 0x%x\n",
                             pDevContext->PortName, devErrCnt, request, WdfRequestGetStatus(request))
                         );
+                        if (devErrCnt == 1)
+                        {
+                            // first error of a burst only - avoids flooding the critical log
+                            QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_READ, "read URB failed status: 0x%x (first in burst)", status);
+                            QCLOG_DumpHistory(pDevContext, "rx urb error", FALSE);
+                        }
                         if (devErrCnt >= gVendorConfig.UrbReadErrorMaxLimit)
                         {
                             QCSER_DbgPrint
@@ -468,6 +481,8 @@ void QCRD_ReadRequestHandlerThread
                                 QCSER_DBG_LEVEL_CRITICAL,
                                 ("<%ws> RIRP: QCRD_ReadRequestHandlerThread device error exceeds limits: %lu, driver FAILED\n", pDevContext->PortName, devErrCnt)
                             );
+                            QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "read error count %lu at completion exceeds limit, device FAILED", devErrCnt);
+                            QCLOG_DumpHistory(pDevContext, "rx error limit", TRUE);
                             WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                             break;
                         }
@@ -519,6 +534,12 @@ void QCRD_ReadRequestHandlerThread
                             ("<%ws> RIRP: QCRD_ReadRequestHandlerThread buffer is nearly full at stage 0, bytes needed: %llu, bytes available: %llu, \n",
                             pDevContext->PortName, pBufferParam->AvailableBytes, QCUTIL_RingBufferBytesFree(rxBuffer))
                         );
+                        if (!bBufferOverflow)
+                        {
+                            InterlockedIncrement(&pDevContext->LogStats.RingOverflows);  // count each stall once
+                            QCLOG_RecordEvent(pDevContext, QCLOG_EV_RING_STALL, request, STATUS_SUCCESS, (ULONG)pBufferParam->AvailableBytes,
+                                              (ULONG)QCUTIL_RingBufferBytesFree(rxBuffer), 0, 0);
+                        }
                         bBufferOverflow = TRUE;
                         break;
                     }
@@ -538,6 +559,8 @@ void QCRD_ReadRequestHandlerThread
                                 QCSER_DBG_LEVEL_CRITICAL,
                                 ("<%ws> RIRP: QCRD_ReadRequestHandlerThread copy to ring buffer FAILED status: 0x%x, driver FAILED\n", pDevContext->PortName, status)
                             );
+                            QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "rx ring buffer copy FAILED status: 0x%x, device FAILED", status);
+                            QCLOG_DumpHistory(pDevContext, "rx ring copy failure", TRUE);
                             QCUTIL_InsertTailList(&pDevContext->UrbReadFreeList, peek, NULL, &pDevContext->UrbReadFreeListLength);
                             WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                             break;
@@ -555,6 +578,7 @@ void QCRD_ReadRequestHandlerThread
                             );
                         }
                         pDevContext->AmountInInQueue = QCUTIL_RingBufferBytesUsed(rxBuffer);
+                        QCLOG_UpdatePeak(&pDevContext->LogStats.RingHighWater, pDevContext->AmountInInQueue);
                         QCSER_DbgPrint
                         (
                             QCSER_DBG_MASK_READ,
@@ -720,6 +744,11 @@ void QCRD_ReadRequestHandlerThread
                             if (NT_SUCCESS(status) && pendingTimeoutRequest != NULL)
                             {
                                 QCReqGetContext(pendingTimeoutRequest)->IntervalReadBytesCopied = 0;
+                                WDF_REQUEST_PARAMETERS_INIT(&requestParam);
+                                WdfRequestGetParameters(pendingTimeoutRequest, &requestParam);
+                                QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_QUEUED, pendingTimeoutRequest, STATUS_PENDING,
+                                                  (ULONG)requestParam.Parameters.Read.Length, (ULONG)pDevContext->ReadTimeout.ucTimeoutType,
+                                                  1, pDevContext->Timeouts.ReadIntervalTimeout);
                                 status = WdfRequestForwardToIoQueue(pendingTimeoutRequest, pDevContext->TimeoutReadQueue);
                                 if (!NT_SUCCESS(status))
                                 {
@@ -802,6 +831,8 @@ void QCRD_ReadRequestHandlerThread
                                 if (QCRD_StartReadTimeout(pDevContext, (ULONG)requestParam.Parameters.Read.Length) == FALSE)
                                 {
                                     // timeout immediately
+                                    QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, pendingTimeoutRequest, STATUS_SUCCESS, 0,
+                                                      (ULONG)requestParam.Parameters.Read.Length, QCLOG_RD_PATH_NO_WAIT, 0);
                                     WdfRequestComplete(pendingTimeoutRequest, STATUS_SUCCESS);
                                     QCSER_DbgPrint
                                     (
@@ -812,6 +843,15 @@ void QCRD_ReadRequestHandlerThread
                                 }
                                 else
                                 {
+                                    ULONG rdLen = (ULONG)requestParam.Parameters.Read.Length;
+                                    UCHAR rdCase = pDevContext->ReadTimeout.ucTimeoutType;
+                                    ULONG rdMs = pDevContext->Timeouts.ReadTotalTimeoutConstant;
+                                    if ((rdCase == QCSER_READ_TIMEOUT_CASE_3) || (rdCase == QCSER_READ_TIMEOUT_CASE_8))
+                                    {
+                                        rdMs += pDevContext->Timeouts.ReadTotalTimeoutMultiplier * rdLen;
+                                    }
+                                    QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_QUEUED, pendingTimeoutRequest, STATUS_PENDING,
+                                                      rdLen, (ULONG)rdCase, 0, rdMs);
                                     status = WdfRequestForwardToIoQueue(pendingTimeoutRequest, pDevContext->TimeoutReadQueue);
                                     if (!NT_SUCCESS(status))
                                     {
@@ -955,6 +995,8 @@ void QCRD_ReadRequestHandlerThread
                                 status = QCUTIL_RingBufferRead(rxBuffer, outputRxBuffer, requestedLength, &bytesCopied);
                                 if (NT_SUCCESS(status))
                                 {
+                                    QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, request, STATUS_SUCCESS, (ULONG)bytesCopied,
+                                                      (ULONG)requestedLength, QCLOG_RD_PATH_RING, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
                                     WdfRequestCompleteWithInformation(request, STATUS_SUCCESS, bytesCopied);
                                     QCSER_DbgPrint
                                     (
@@ -977,6 +1019,8 @@ void QCRD_ReadRequestHandlerThread
                                 else
                                 {
                                     // operation failed, do nothing but complete the request with failed status
+                                    QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, request, status, 0, (ULONG)requestedLength,
+                                                      QCLOG_RD_PATH_RING, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
                                     WdfRequestCompleteWithInformation(request, status, 0);
                                     QCSER_DbgPrint
                                     (
@@ -1053,6 +1097,7 @@ void QCRD_ReadRequestHandlerThread
                                 );
 
                                 devErrCnt++;
+                                QCLOG_RecordEvent(pDevContext, QCLOG_EV_URB_RESEND_ERR, request, status, devErrCnt, 0, 0, 0);
                                 if (devErrCnt >= gVendorConfig.NumOfRetriesOnError)
                                 {
                                     QCSER_DbgPrint
@@ -1061,6 +1106,8 @@ void QCRD_ReadRequestHandlerThread
                                         QCSER_DBG_LEVEL_CRITICAL,
                                         ("<%ws> RIRP: QCRD_ReadRequestHandlerThread device error exceeds limits: %lu, driver FAILED\n", pDevContext->PortName, devErrCnt)
                                     );
+                                    QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "read resend error count %lu exceeds limit, last status: 0x%x, device FAILED", devErrCnt, status);
+                                    QCLOG_DumpHistory(pDevContext, "rx resend error limit", TRUE);
                                     WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                                     break;
                                 }
@@ -1132,6 +1179,13 @@ void QCRD_ReadRequestHandlerThread
                  * to prevent old AT responses from leaking into the ring buffer after
                  * re-enumeration and appearing as garbage messages.
                  */
+                if ((pDevContext->LogPortOpen != 0) &&
+                    ((QCUTIL_RingBufferBytesUsed(rxBuffer) + pDevContext->UrbReadCompletionListDataSize) > 0))
+                {
+                    // log only: unread RX data is discarded while the port is still open
+                    QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_READ, "D0Exit discarded %lu B of unread RX data, port open",
+                                (ULONG)(QCUTIL_RingBufferBytesUsed(rxBuffer) + pDevContext->UrbReadCompletionListDataSize));
+                }
                 QCRD_ClearBuffer(pDevContext);
                 KeClearEvent(&pDevContext->ReadRequestCompletionEvent);
                 bBufferOverflow = FALSE;
@@ -1210,6 +1264,8 @@ void QCRD_ReadRequestHandlerThread
                         status = QCUTIL_RingBufferRead(rxBuffer, riOutputBuffer, riRequested, &riBytesCopied);
                         if (NT_SUCCESS(status) && riBytesCopied > 0)
                         {
+                            QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, timeoutRequest, STATUS_SUCCESS, (ULONG)riBytesCopied,
+                                              (ULONG)riRequested, QCLOG_RD_PATH_RI_TIMER, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
                             WdfRequestCompleteWithInformation(timeoutRequest, STATUS_SUCCESS, riBytesCopied);
                             QCSER_DbgPrint
                             (
@@ -1221,6 +1277,8 @@ void QCRD_ReadRequestHandlerThread
                         }
                         else
                         {
+                            QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, timeoutRequest, STATUS_TIMEOUT, 0,
+                                              (ULONG)riRequested, QCLOG_RD_PATH_RI_TIMER, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
                             WdfRequestCompleteWithInformation(timeoutRequest, STATUS_TIMEOUT, 0);
                             QCSER_DbgPrint
                             (
@@ -1255,6 +1313,8 @@ void QCRD_ReadRequestHandlerThread
                         status = QCUTIL_RingBufferRead(rxBuffer, toOutputBuffer, toRequested, &toBytesCopied);
                         if (NT_SUCCESS(status) && toBytesCopied > 0)
                         {
+                            QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, timeoutRequest, STATUS_SUCCESS, (ULONG)toBytesCopied,
+                                              (ULONG)toRequested, QCLOG_RD_PATH_TIMEOUT, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
                             WdfRequestCompleteWithInformation(timeoutRequest, STATUS_SUCCESS, toBytesCopied);
                             QCSER_DbgPrint
                             (
@@ -1266,17 +1326,36 @@ void QCRD_ReadRequestHandlerThread
                         }
                         else
                         {
+                            QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, timeoutRequest, STATUS_TIMEOUT, 0,
+                                              (ULONG)toRequested, QCLOG_RD_PATH_TIMEOUT, 0);
                             WdfRequestCompleteWithInformation(timeoutRequest, STATUS_TIMEOUT, 0);
                         }
                         pDevContext->AmountInInQueue = QCUTIL_RingBufferBytesUsed(rxBuffer);
                     }
                     else
                     {
+                        if (!QCUTIL_IsIoQueueEmpty(pDevContext->TimeoutReadQueue))
+                        {
+                            QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, NULL, STATUS_TIMEOUT, 0, 0,
+                                              QCLOG_RD_PATH_TIMEOUT, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
+                        }
                         QCUTIL_IoQueuePopAndComplete(pDevContext->TimeoutReadQueue, STATUS_TIMEOUT, 0);
                     }
                 }
                 else
                 {
+                    // plain total/constant timeout with no data: the common "no response" case
+                    if (!QCUTIL_IsIoQueueEmpty(pDevContext->TimeoutReadQueue))
+                    {
+                        QCLOG_RecordEvent(pDevContext, QCLOG_EV_READ_DONE, NULL, STATUS_TIMEOUT, 0, 0,
+                                          QCLOG_RD_PATH_TIMEOUT, (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer));
+                    }
+                    else
+                    {
+                        // log only: the waiting read is already gone (typically cancelled by the app)
+                        QCLOG_RecordEvent(pDevContext, QCLOG_EV_RD_NO_PENDING, NULL, STATUS_SUCCESS, 0,
+                                          (ULONG)QCUTIL_RingBufferBytesUsed(rxBuffer), 0, 0);
+                    }
                     QCUTIL_IoQueuePopAndComplete(pDevContext->TimeoutReadQueue, STATUS_TIMEOUT, 0);
                 }
                 break;
@@ -1618,6 +1697,7 @@ SIZE_T QCRD_SendReadUrbs
 )
 {
     size_t           sentCount = 0, queueCount = pDevContext->UrbReadFreeListLength;
+    size_t           attempted = queueCount;
     PLIST_ENTRY      head = &pDevContext->UrbReadFreeList;
     PLIST_ENTRY      peek;
     WDFREQUEST       request;
@@ -1679,6 +1759,7 @@ SIZE_T QCRD_SendReadUrbs
         queueCount--;
     }
 
+    QCLOG_RecordEvent(pDevContext, QCLOG_EV_URB_SENT, NULL, STATUS_SUCCESS, (ULONG)sentCount, (ULONG)attempted, 0, 0);
     return sentCount;
 }
 
@@ -1964,6 +2045,7 @@ VOID QCRD_EvtIoReadCompletionAsync
     PREQUEST_CONTEXT pReqContext = QCReqGetContext(Request);    
     NTSTATUS         status = WdfRequestGetStatus(Request);
     size_t           availableLength = 0;
+    ULONG            usbdStatus = (Params->Parameters.Usb.Completion != NULL) ? (ULONG)Params->Parameters.Usb.Completion->UsbdStatus : 0;
 
     if (NT_SUCCESS(status) && Params->Parameters.Usb.Completion != NULL)
     {
@@ -1991,7 +2073,7 @@ VOID QCRD_EvtIoReadCompletionAsync
             QCSER_DBG_MASK_READ,
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> RIRP: QCRD_EvtIoReadCompletionAsync request FAILED request: 0x%p, len: %llu, status: 0x%x, usbd status: 0x%x, status2: 0x%x, len2: %llu\n",
-            pDevContext->PortName, Request, availableLength, status, Params->Parameters.Usb.Completion->UsbdStatus, Params->IoStatus.Status, Params->IoStatus.Information)
+            pDevContext->PortName, Request, availableLength, status, usbdStatus, Params->IoStatus.Status, Params->IoStatus.Information)
         );
     }
 
@@ -2004,6 +2086,11 @@ VOID QCRD_EvtIoReadCompletionAsync
     }
     QCUTIL_InsertTailList(&pDevContext->UrbReadCompletionList, &pReqContext->Link, NULL, &pDevContext->UrbReadCompletionListLength);
     pDevContext->UrbReadCompletionListDataSize += availableLength;
+    if (status != STATUS_CANCELLED)
+    {
+        // cancelled URBs land here en masse on close/purge/D0Exit - not real data backlog
+        QCLOG_UpdatePeak(&pDevContext->LogStats.RxPendingPeak, (ULONG)pDevContext->UrbReadCompletionListLength);
+    }
     QCSER_DbgPrint
     (
         QCSER_DBG_MASK_READ,
@@ -2012,6 +2099,10 @@ VOID QCRD_EvtIoReadCompletionAsync
         pDevContext->UrbReadCompletionListLength, pDevContext->UrbReadPendingListLength, pDevContext->UrbReadFreeListLength)
     );
     WdfSpinLockRelease(pDevContext->UrbReadListLock);
+
+    // packet history capture (first QCLOG_HIST_DATA bytes; no formatting on this path)
+    QCLOG_RecordPacket(pDevContext, QCLOG_DIR_RX, status, usbdStatus, (ULONG)availableLength,
+                       NT_SUCCESS(status) ? pReqContext->ReadBufferParam->pReadBuffer : NULL);
 
     if (NT_SUCCESS(status) && availableLength > 0)
     {

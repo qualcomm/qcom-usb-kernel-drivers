@@ -133,6 +133,7 @@
   <ItemGroup>
     <ClCompile Include="QCDSP.c" />
     <ClCompile Include="QCINT.c" />
+    <ClCompile Include="QCLOG.c" />
     <ClCompile Include="QCPNP.c" />
     <ClCompile Include="QCMAIN.c" />
     <ClCompile Include="QCRD.c" />
@@ -144,6 +145,7 @@
   <ItemGroup>
     <ClInclude Include="QCDSP.h" />
     <ClInclude Include="QCINT.h" />
+    <ClInclude Include="QCLOG.h" />
     <ClInclude Include="QCPNP.h" />
     <ClInclude Include="QCMAIN.h" />
     <ClInclude Include="QCRD.h" />

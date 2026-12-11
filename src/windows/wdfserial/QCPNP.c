@@ -22,6 +22,7 @@ GENERAL DESCRIPTION
 #include "QCRD.h"
 #include "QCWT.h"
 #include "QCUTILS.h"
+#include "QCLOG.h"
 #include <wdmguid.h>
 
 #ifdef EVENT_TRACING
@@ -103,6 +104,8 @@ exit:
             QCSER_DBG_LEVEL_CRITICAL,
             ("QCSER QCPNP_EvtDeviceAdd FAILED status: 0x%x\n", status)
         );
+        // pDevContext may be unset if DeviceCreate failed - don't pass it
+        QCLOG_CRITICAL(NULL, QCSER_DBG_MASK_CONTROL, "EvtDeviceAdd FAILED status: 0x%x", status);
     }
     return status;
 }
@@ -190,6 +193,7 @@ DEVICE_TYPE QCPNP_GetDeviceType(PDEVICE_CONTEXT pDevContext)
             QCSER_DBG_LEVEL_ERROR,
             ("QCSER GetDeviceType WdfDeviceQueryProperty FAILED status: 0x%x\n", ntStatus)
         );
+        QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "device class query FAILED status: 0x%x", ntStatus);
     }
 
     QCSER_DbgPrintG
@@ -408,6 +412,7 @@ NTSTATUS QCPNP_DeviceCreate
 
         *DeviceContext = QCDevGetContext(device);
         (*DeviceContext)->Device = device;
+        (VOID)QCLOG_PortInit(*DeviceContext);  // non-fatal: only disables periodic stats
         status = QCSER_ResetDevice(*DeviceContext);
     }
     else
@@ -1055,6 +1060,7 @@ exit:
             QCSER_DBG_LEVEL_CRITICAL,
             ("QCSER QCPNP_DeviceConfig FAILED status: 0x%x\n", status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CONTROL, "DeviceConfig FAILED (port/queue/symlink/interface setup) status: 0x%x", status);
     }
     return status;
 }
@@ -1104,6 +1110,7 @@ VOID QCPNP_EvtFileCreate
         for (int i = 0; i < QCSER_RESET_RETRIES; i++)
         {
             status = QCPNP_ResetUsbPipe(pDevContext, pDevContext->BulkIN, 500);
+            QCLOG_RecordEvent(pDevContext, QCLOG_EV_PIPE_RESET, NULL, status, 1, (ULONG)i, 0, 0);
             if (!NT_SUCCESS(status))
             {
                 QCSER_DbgPrint
@@ -1131,6 +1138,7 @@ VOID QCPNP_EvtFileCreate
         for (int i = 0; i < QCSER_RESET_RETRIES; i++)
         {
             status = QCPNP_ResetUsbPipe(pDevContext, pDevContext->BulkOUT, 500);
+            QCLOG_RecordEvent(pDevContext, QCLOG_EV_PIPE_RESET, NULL, status, 2, (ULONG)i, 0, 0);
             if (!NT_SUCCESS(status))
             {
                 QCSER_DbgPrint
@@ -1163,6 +1171,8 @@ VOID QCPNP_EvtFileCreate
         QCSER_SerialClrDtr(pDevContext);
         QCSER_SerialClrRts(pDevContext);
 
+        QCLOG_PortOpen(pDevContext);
+
         // wake up read thread
         KeSetEvent(&pDevContext->FileCreateEvent, IO_NO_INCREMENT, FALSE);
         QCSER_DbgPrint
@@ -1180,6 +1190,8 @@ VOID QCPNP_EvtFileCreate
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> QCPNP_EvtFileCreate FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CIRP, "EvtFileCreate FAILED (bulk pipe reset) status: 0x%x", status);
+        QCLOG_DumpHistory(pDevContext, "open failure", TRUE);
     }
 
     WdfRequestComplete(Request, status);
@@ -1235,6 +1247,7 @@ VOID QCPNP_EvtFileClose
     QCSER_SerialClrDtr(pDevContext);
     QCSER_SerialClrRts(pDevContext);
 
+    QCLOG_PortClose(pDevContext);
     QCSER_DbgPrint
     (
         QCSER_DBG_MASK_CIRP,
@@ -1268,6 +1281,10 @@ VOID QCPNP_EvtDriverCleanup
         QCSER_DBG_LEVEL_TRACE,
         ("QCSER QCPNP_EvtDriverCleanup\n")
     );
+
+    // Flush and stop the critical-event text log before WPP goes away
+    QCLOG_Write(NULL, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__, "driver unloading");
+    QCLOG_Uninitialize();
 
 #ifdef EVENT_TRACING
     WPP_CLEANUP(driver);
@@ -1418,6 +1435,7 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
             QCSER_DBG_LEVEL_CRITICAL,
             ("<%ws> QCPNP_EvtDevicePrepareHardware create USB target device FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CONTROL, "USB target device create FAILED status: 0x%x", status);
         goto exit;
     }
 
@@ -1459,6 +1477,8 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> QCPNP_EvtDevicePrepareHardware USB iProduct query FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "USB VID:0x%04x PID:0x%04x iProduct(idx %u) query FAILED status: 0x%x len: %u",
+                    usbDeviceDesc.idVendor, usbDeviceDesc.idProduct, (ULONG)usbDeviceDesc.iProduct, status, (ULONG)strLen);
     }
     else
     {
@@ -1493,6 +1513,14 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
                 QCSER_DBG_LEVEL_DETAIL,
                 ("<%ws> QCPNP_EvtDevicePrepareHardware USB ProductInfo: %ws, status: 0x%x, strlen: %llu\n", pDevContext->PortName, buffer, status, strLen)
             );
+            {
+                // product string identifies the function (diag/modem/NMEA...) and firmware build
+                CHAR prodAscii[128];
+                QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__,
+                            "USB VID:0x%04x PID:0x%04x product: \"%s\" status: 0x%x",
+                            usbDeviceDesc.idVendor, usbDeviceDesc.idProduct,
+                            QCLOG_WideToAscii(buffer, (ULONG)strLen * sizeof(WCHAR), prodAscii, sizeof(prodAscii)), status);
+            }
             ExFreePoolWithTag(buffer, '2gaT');
         } // End printing usb device info as debug message
     }
@@ -1507,6 +1535,8 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
             QCSER_DBG_LEVEL_CRITICAL,
             ("<%ws> QCPNP_EvtDevicePrepareHardware USB select config FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CONTROL, "USB select config/pipe enum FAILED status: 0x%x, usbType: %d",
+                       status, (int)pDevContext->UsbDeviceType);
         goto exit;
     }
 
@@ -1692,6 +1722,7 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
             QCSER_DBG_LEVEL_CRITICAL,
             ("<%ws> QCPNP_EvtDevicePrepareHardware reset BULK pipes FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CONTROL, "bulk pipe reset FAILED after %d retries, status: 0x%x", QCSER_RESET_RETRIES, status);
         goto exit;
     }
 
@@ -1721,6 +1752,7 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
             QCSER_DBG_LEVEL_CRITICAL,
             ("<%ws> QCPNP_EvtDevicePrepareHardware io threads setup FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CONTROL, "read/write thread + URB setup FAILED status: 0x%x", status);
         goto exit;
     }
 
@@ -1750,6 +1782,8 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> QCPNP_EvtDevicePrepareHardware USB selective suspend setup FAILED status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_POWER, "selective suspend setup FAILED status: 0x%x, idle: %lu",
+                       status, (ULONG)pDevContext->SelectiveSuspendIdleTime);
         goto exit;
     }
 
@@ -1769,6 +1803,12 @@ NTSTATUS QCPNP_EvtDevicePrepareHardware
     // when the device identity (DevDesc/DevName/SerNum) is unchanged.
     QCPNP_IncrementGeneration(pDevContext);
 
+    // identity marker so later lines for this port can be tied to a specific device/function
+    QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__,
+                "device started VID:0x%04x PID:0x%04x if:%u proto:0x%x func:%lu usbType:%d",
+                usbDeviceDesc.idVendor, usbDeviceDesc.idProduct, (ULONG)pDevContext->InterfaceIndex,
+                (ULONG)pDevContext->InterfaceProtocol, (ULONG)pDevContext->DeviceFunction, (int)pDevContext->UsbDeviceType);
+
 exit:
     if (!NT_SUCCESS(status))
     {
@@ -1778,6 +1818,7 @@ exit:
             QCSER_DBG_LEVEL_CRITICAL,
             ("<%ws> QCPNP_EvtDevicePrepareHardware completed with status: 0x%x\n", pDevContext->PortName, status)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CONTROL, "EvtDevicePrepareHardware FAILED status: 0x%x", status);
     }
 
     return status;
@@ -1813,6 +1854,14 @@ NTSTATUS QCPNP_EvtDeviceReleaseHardware
         QCSER_DBG_LEVEL_TRACE,
         ("<%ws> QCPNP_EvtDeviceReleaseHardware\n", pDevContext->PortName)
     );
+    // lifecycle marker so removal/disconnect is visible in the critical log
+    QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__, "device release (removal/stop)");
+    if (pDevContext->LogStatsTimer != NULL)
+    {
+        WdfTimerStop(pDevContext->LogStatsTimer, TRUE);
+    }
+    // last transfers before removal - forced so a preceding error dump cannot suppress it
+    QCLOG_DumpHistory(pDevContext, "release", TRUE);
 
     // cleanup wait_on requests
     QCPNP_NotifyDeviceRemoval(pDevContext);
@@ -2250,6 +2299,40 @@ NTSTATUS QCPNP_DisableSelectiveSuspend
     return WdfDeviceAssignS0IdleSettings(Device, &idleSettings);
 }
 
+#define QCPNP_D0_ACK_WARN_MS    2000    // warn if an I/O thread has not acknowledged a D0 transition by now
+
+// milliseconds elapsed since a KeQueryPerformanceCounter value
+static ULONG QcPnpMsSince(LONGLONG StartQpc)
+{
+    LARGE_INTEGER freq;
+    LONGLONG      now = KeQueryPerformanceCounter(&freq).QuadPart;
+    return (freq.QuadPart > 0) ? (ULONG)(((now - StartQpc) * 1000) / freq.QuadPart) : 0;
+}
+
+/****************************************************************************
+ * QcPnpWaitAck - wait for an I/O thread to acknowledge a D0 transition.
+ * Same semantics as the original infinite wait; after QCPNP_D0_ACK_WARN_MS a
+ * CRITICAL line and a forced flow-history dump are written (the log worker is
+ * independent, so this reaches the file even if the wait never ends).
+ ****************************************************************************/
+static VOID QcPnpWaitAck(PDEVICE_CONTEXT pDevContext, PKEVENT AckEvent, PCSTR What)
+{
+    LARGE_INTEGER timeout;
+    LONGLONG      start = KeQueryPerformanceCounter(NULL).QuadPart;
+    NTSTATUS      status;
+
+    timeout.QuadPart = -10000LL * QCPNP_D0_ACK_WARN_MS;
+    status = KeWaitForSingleObject(AckEvent, Executive, KernelMode, FALSE, &timeout);
+    if (status == STATUS_TIMEOUT)
+    {
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_POWER, "%s NOT acknowledged after %lu ms, still waiting (port open: %ld)",
+                       What, QcPnpMsSince(start), pDevContext->LogPortOpen);
+        QCLOG_DumpHistory(pDevContext, What, TRUE);
+        KeWaitForSingleObject(AckEvent, Executive, KernelMode, FALSE, NULL);
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_POWER, "%s acknowledged late, after %lu ms", What, QcPnpMsSince(start));
+    }
+}
+
 /****************************************************************************
  *
  * function: QCPNP_EvtDeviceD0Entry
@@ -2270,6 +2353,7 @@ NTSTATUS QCPNP_EvtDeviceD0Entry
 )
 {
     PDEVICE_CONTEXT pDevContext = QCDevGetContext(Device);
+    LONGLONG        d0Start = KeQueryPerformanceCounter(NULL).QuadPart;
 
     QCSER_DbgPrint
     (
@@ -2277,33 +2361,24 @@ NTSTATUS QCPNP_EvtDeviceD0Entry
         QCSER_DBG_LEVEL_TRACE,
         ("<%ws> QCPNP_EvtDeviceD0Entry prev state: %d\n", pDevContext->PortName, (int)PreviousState)
     );
+    QCLOG_INFO(pDevContext, QCSER_DBG_MASK_POWER, "D0Entry from D%d (entry #%ld), port open: %ld",
+               (int)PreviousState - (int)WdfPowerDeviceD0, InterlockedIncrement(&pDevContext->LogStats.D0Entries),
+               pDevContext->LogPortOpen);
+    QCLOG_RecordEvent(pDevContext, QCLOG_EV_D0, NULL, STATUS_SUCCESS, 1, (ULONG)((int)PreviousState - (int)WdfPowerDeviceD0), 0, 0);
+    InterlockedExchange(&pDevContext->LogInD0, 1);  // log only: enables the no-read-URB check
 
     if (pDevContext->ReadRequestHandlerThread != NULL)
     {
         KeClearEvent(&pDevContext->ReadThreadD0ExitEvent);
         KeSetEvent(&pDevContext->ReadThreadD0EntryEvent, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject
-        (
-            &pDevContext->ReadThreadD0EntryReadyEvent,
-            Executive,
-            KernelMode,
-            FALSE,
-            NULL
-        );
+        QcPnpWaitAck(pDevContext, &pDevContext->ReadThreadD0EntryReadyEvent, "D0Entry read-thread ack");
         KeClearEvent(&pDevContext->ReadThreadD0EntryReadyEvent);
     }
     if (pDevContext->interruptThread != NULL)
     {
         KeClearEvent(&pDevContext->IntThreadD0ExitEvent);
         KeSetEvent(&pDevContext->IntThreadD0EntryEvent, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject
-        (
-            &pDevContext->IntThreadD0EntryReadyEvent,
-            Executive,
-            KernelMode,
-            FALSE,
-            NULL
-        );
+        QcPnpWaitAck(pDevContext, &pDevContext->IntThreadD0EntryReadyEvent, "D0Entry interrupt-thread ack");
         KeClearEvent(&pDevContext->IntThreadD0EntryReadyEvent);
     }
 
@@ -2313,6 +2388,7 @@ NTSTATUS QCPNP_EvtDeviceD0Entry
         QCSER_DBG_LEVEL_TRACE,
         ("<%ws> QCPNP_EvtDeviceD0Entry Completed!\n", pDevContext->PortName)
     );
+    QCLOG_INFO(pDevContext, QCSER_DBG_MASK_POWER, "D0Entry completed in %lu ms", QcPnpMsSince(d0Start));
 
     // Re-announce diag device name to parent/filter on every D0 entry.
     // EvtDeviceAdd fires only once; D0Entry fires on each re-enumeration.
@@ -2345,6 +2421,7 @@ NTSTATUS QCPNP_EvtDeviceD0Exit
 )
 {
     PDEVICE_CONTEXT pDevContext = QCDevGetContext(Device);
+    LONGLONG        d0Start = KeQueryPerformanceCounter(NULL).QuadPart;
 
     QCSER_DbgPrint
     (
@@ -2352,33 +2429,32 @@ NTSTATUS QCPNP_EvtDeviceD0Exit
         QCSER_DBG_LEVEL_TRACE,
         ("<%ws> QCPNP_EvtDeviceD0Exit target state: %d\n", pDevContext->PortName, (int)TargetState)
     );
+    {
+        ULONG rxPend = (ULONG)pDevContext->UrbReadPendingListLength;
+        ULONG txPend = (ULONG)pDevContext->WriteRequestPendingListLength;
+        QCLOG_INFO(pDevContext, QCSER_DBG_MASK_POWER, "D0Exit to D%d (exit #%ld), port open: %ld, pending rx urbs: %lu, pending tx: %lu",
+                   (int)TargetState - (int)WdfPowerDeviceD0, InterlockedIncrement(&pDevContext->LogStats.D0Exits),
+                   pDevContext->LogPortOpen, rxPend, txPend);
+        QCLOG_RecordEvent(pDevContext, QCLOG_EV_D0, NULL, STATUS_SUCCESS, 0, (ULONG)((int)TargetState - (int)WdfPowerDeviceD0), 0, 0);
+        InterlockedExchange(&pDevContext->LogInD0, 0);  // log only: read URBs are cancelled while suspended
+        if (txPend > 0)
+        {
+            QCLOG_DumpHistory(pDevContext, "D0Exit with pending tx", FALSE);  // writes in flight are lost on suspend
+        }
+    }
 
     if (pDevContext->ReadRequestHandlerThread != NULL)
     {
         KeClearEvent(&pDevContext->ReadThreadD0EntryEvent);
         KeSetEvent(&pDevContext->ReadThreadD0ExitEvent, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject
-        (
-            &pDevContext->ReadThreadD0ExitReadyEvent,
-            Executive,
-            KernelMode,
-            FALSE,
-            NULL
-        );
+        QcPnpWaitAck(pDevContext, &pDevContext->ReadThreadD0ExitReadyEvent, "D0Exit read-thread ack");
         KeClearEvent(&pDevContext->ReadThreadD0ExitReadyEvent);
     }
     if (pDevContext->interruptThread != NULL)
     {
         KeClearEvent(&pDevContext->IntThreadD0EntryEvent);
         KeSetEvent(&pDevContext->IntThreadD0ExitEvent, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject
-        (
-            &pDevContext->IntThreadD0ExitReadyEvent,
-            Executive,
-            KernelMode,
-            FALSE,
-            NULL
-        );
+        QcPnpWaitAck(pDevContext, &pDevContext->IntThreadD0ExitReadyEvent, "D0Exit interrupt-thread ack");
         KeClearEvent(&pDevContext->IntThreadD0ExitReadyEvent);
     }
 
@@ -2388,6 +2464,7 @@ NTSTATUS QCPNP_EvtDeviceD0Exit
         QCSER_DBG_LEVEL_TRACE,
         ("<%ws> QCPNP_EvtDeviceD0Exit Completed!\n", pDevContext->PortName)
     );
+    QCLOG_INFO(pDevContext, QCSER_DBG_MASK_POWER, "D0Exit completed in %lu ms", QcPnpMsSince(d0Start));
     return STATUS_SUCCESS;
 }
 
@@ -2546,6 +2623,7 @@ NTSTATUS QCPNP_ReportDeviceName(PDEVICE_CONTEXT pDevContext)
             QCSER_DBG_LEVEL_TRACE,
             ("<%ws> <--ReportDeviceName failure 0x%X\n", pDevContext->PortName, ntStatus)
         );
+        QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "device name query (friendly/description) FAILED status: 0x%x", ntStatus);
         return ntStatus;
     }
     else
@@ -2572,6 +2650,14 @@ NTSTATUS QCPNP_ReportDeviceName(PDEVICE_CONTEXT pDevContext)
             QCSER_DBG_LEVEL_TRACE,
             ("<%ws> ReportDeviceName <%s> match 0x%p\n", pDevContext->PortName, tmpName, matchPtr)
         );
+        {
+            // device name ties the COM port to its function (Diagnostics / Modem / NMEA ...)
+            CHAR nameAscii[128];
+            QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__,
+                        "device name: \"%s\" diag: %s",
+                        QCLOG_WideToAscii((PCWSTR)devName, resultLen, nameAscii, sizeof(nameAscii)),
+                        (matchPtr != NULL) ? "yes" : "no");
+        }
 
         if (matchPtr != NULL)
         {
@@ -2717,6 +2803,7 @@ NTSTATUS QCPNP_RegisterDevName
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> QCPNP_RegisterDevName WdfRequestSend FAILED status: 0x%x\n", pDevContext->PortName, Status)
         );
+        QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "report device name to parent FAILED ioctl: 0x%x status: 0x%x", IoControlCode, Status);
         WdfObjectDelete(inputMemory);
         WdfObjectDelete(request);
     }
@@ -4349,6 +4436,8 @@ NTSTATUS QCPNP_GetStringDescriptor
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> _GetStringDescriptor USB iProduct query FAILED status: 0x%x\n", pDevContext->PortName, ntStatus)
         );
+        QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "string descriptor idx %u (%s) length query FAILED status: 0x%x len: %d",
+                    (ULONG)Index, MatchPrefix ? "product" : "serial", ntStatus, strLen);
         goto UpdateRegistry;
     }
     else
@@ -4369,6 +4458,18 @@ NTSTATUS QCPNP_GetStringDescriptor
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> QCPNP_GetStringDescriptor USB ProductInfo: %ws, strlen: %llu\n", pDevContext->PortName, pSerNum, strLen)
         );
+        if (NT_SUCCESS(ntStatus))
+        {
+            CHAR descAscii[128];
+            QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__,
+                        "string descriptor idx %u (%s): \"%s\"", (ULONG)Index, MatchPrefix ? "product" : "serial",
+                        QCLOG_WideToAscii(pSerNum, (ULONG)strLen * sizeof(WCHAR), descAscii, sizeof(descAscii)));
+        }
+        else
+        {
+            QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "string descriptor idx %u (%s) read FAILED status: 0x%x",
+                        (ULONG)Index, MatchPrefix ? "product" : "serial", ntStatus);
+        }
     } // End printing usb device info as debug message
 
     if (!NT_SUCCESS(ntStatus))
@@ -4474,11 +4575,21 @@ UpdateRegistry:
     {
 
         ntStatus = QCMAIN_SetDriverRegistryStringW((LPWSTR)ucValueName.Buffer, (PWSTR)pSerLoc, pDevContext);
+        {
+            // serial id is the key for matching a field log to a specific unit
+            CHAR serAscii[96];
+            QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__,
+                        "%s: \"%s\" registry write status: 0x%x", MatchPrefix ? "MSM serial (_SN)" : "USB serial number",
+                        QCLOG_WideToAscii((PCWSTR)pSerLoc, (ULONG)strLen, serAscii, sizeof(serAscii)), ntStatus);
+        }
     }
     else
     {
 
         QCMAIN_DeleteDriverRegistryValue((LPWSTR)ucValueName.Buffer, pDevContext);
+        QCLOG_Write(pDevContext, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__,
+                    "%s not available (descriptor idx %u, status: 0x%x)", MatchPrefix ? "MSM serial (_SN)" : "USB serial number",
+                    (ULONG)Index, ntStatus);
 
     }
     if (MatchPrefix == TRUE)
