@@ -130,6 +130,82 @@ typedef struct _RING_BUFFER
     size_t Capacity;
 } RING_BUFFER, *PRING_BUFFER;
 
+// Per-port flow + packet event ring for the text log (lock-free, formatted only when dumped)
+#define QCLOG_HIST_DEPTH        1024    // events per port (64 KB), must be a power of 2
+#define QCLOG_HIST_DATA         32      // payload bytes captured per packet event
+
+// packet events (A=length, B=usbd status, Data=first payload bytes)
+#define QCLOG_DIR_RX            1
+#define QCLOG_DIR_TX            2
+#define QCLOG_DIR_INT           3
+#define QCLOG_DIR_ZLP           4
+// flow events
+#define QCLOG_EV_CREATE         10      // A=pid
+#define QCLOG_EV_CLOSE          11      // A=pid
+#define QCLOG_EV_IOCTL          12      // A=code B=information
+#define QCLOG_EV_PIPE_RESET     13      // A=pipe (1 bulk in, 2 bulk out, 3 int)
+#define QCLOG_EV_RD_THREAD      20      // A=read thread event index B=ring bytes
+#define QCLOG_EV_WT_THREAD      21      // A=write thread event index
+#define QCLOG_EV_INT_THREAD     22      // A=interrupt thread event index
+#define QCLOG_EV_URB_SENT       23      // A=sent B=attempted
+#define QCLOG_EV_URB_RESEND_ERR 24      // read URB resend failure
+#define QCLOG_EV_READ_QUEUED    25      // A=len B=timeout case C=1 RI gap/0 total D=RI or RC ms
+#define QCLOG_EV_READ_DONE      26      // A=copied B=requested C=QCLOG_RD_PATH_* D=ring bytes left
+#define QCLOG_EV_RING_STALL     27      // A=bytes held in URB B=ring free
+#define QCLOG_EV_WRITE_REQ      28      // A=len B=timeout ms C=writes in flight
+#define QCLOG_EV_WOM_DONE       29      // A=event mask
+#define QCLOG_EV_D0             30      // A=1 entry/0 exit B=other Dx
+#define QCLOG_EV_TX_EPISODE     31      // retry traffic folded during a write-failure episode: A=failed B=re-sent C=read timeouts D=wt wakeups V2=ms V3=len
+#define QCLOG_EV_RD_NO_PENDING  32      // read timer fired with no read in the timeout queue: B=ring bytes
+
+#define QCLOG_RD_PATH_RING      0       // served from ring buffer
+#define QCLOG_RD_PATH_NO_WAIT   1       // no data and timeouts say return immediately
+#define QCLOG_RD_PATH_RI_TIMER  2       // read-interval gap expired
+#define QCLOG_RD_PATH_TIMEOUT   3       // total/constant timeout expired
+
+typedef struct _QCLOG_EVT
+{
+    LONGLONG Qpc;                       // KeQueryPerformanceCounter when recorded
+    ULONG    Seq;                       // slot sequence (tear detection)
+    USHORT   Code;                      // QCLOG_DIR_* / QCLOG_EV_*
+    UCHAR    CapLen;                    // payload bytes valid in u.Data (packet events)
+    UCHAR    Rsvd;
+    NTSTATUS Status;
+    ULONG    Req;                       // low 32 bits of the WDFREQUEST handle (0 if none)
+    ULONG    A;
+    ULONG    B;
+    union
+    {
+        ULONG V[4];                     // C, D for flow events
+        UCHAR Data[QCLOG_HIST_DATA];
+    } u;
+} QCLOG_EVT, *PQCLOG_EVT;               // 64 bytes
+
+typedef struct _QCLOG_PORT_STATS
+{
+    volatile LONG64 RxBytes;
+    volatile LONG64 TxBytes;
+    volatile LONG64 RxPkts;
+    volatile LONG64 TxPkts;
+    volatile LONG   RxErrors;
+    volatile LONG   TxErrors;
+    volatile LONG   IntErrors;
+    volatile LONG   Cancels;
+    volatile LONG   ZlpCount;
+    volatile LONG   RingOverflows;      // rx data held in URB because ring buffer full
+    ULONG           RingHighWater;      // peak rx ring buffer bytes used
+    ULONG           RxPendingPeak;      // peak read URBs completed but not yet drained (rx backlog)
+    ULONG           TxPendingPeak;      // peak outstanding write URBs
+    volatile LONG   Opens;
+    volatile LONG   Closes;
+    volatile LONG   D0Entries;
+    volatile LONG   D0Exits;
+    volatile LONG   SerialStateCount;
+    volatile LONG   TxSendFail;         // writes the driver failed to submit to USB
+    volatile LONG   TxTimeouts;         // writes that hit their write timeout
+    volatile LONG   NoRespEvents;       // "device not responding" detections
+} QCLOG_PORT_STATS;
+
 typedef struct _DEVICE_CONTEXT
 {
     PWSTR                     PortName;
@@ -266,6 +342,61 @@ typedef struct _DEVICE_CONTEXT
     WMILIB_CONTEXT            WmiLibInfo;   // to query system power management tab
     CHAR                      DevSerialNumber[256];  // to hold USB_STRING_DESCRIPTOR of the serial number
 
+    // QCLOG text-log diagnostics
+    QCLOG_EVT                 LogHist[QCLOG_HIST_DEPTH];  // 64 KB flow + packet ring
+    volatile LONG             LogHistIdx;            // next slot sequence (monotonic)
+    volatile LONG             LogDumpedSeq;          // events below this sequence already dumped
+    QCLOG_PORT_STATS          LogStats;
+    volatile LONG64           LogLastDumpQpc;        // rate limit for history dumps
+    volatile LONG             LogDumpSuppressed;     // triggers skipped by the rate limit
+    WDFTIMER                  LogStatsTimer;         // periodic stats line while open
+    volatile LONG             LogPortOpen;
+    USHORT                    LogLastSerialState;    // SERIAL_STATE line on change only
+    volatile LONG             LogIoctlFailCount;     // rate limit for failed-IOCTL lines
+    LONG64                    LogLastStatsSig;       // periodic stats line skipped when unchanged
+    ULONG64                   LogLastCtlSig;         // last control op (back-to-back repeats collapsed)
+    volatile LONG             LogCtlRepeat;          // repeats of LogLastCtlSig not yet reported
+    ULONG                     LogLastPollSeq;        // ring slot of the last GET-type IOCTL (repeats folded into it)
+    ULONG                     LogLastPollKey;        // code/result key of that slot
+    ULONG                     LogLastReadSeq;        // ring slot of the last ring-served READ (repeats folded into it)
+    ULONG                     LogLastReadLen;        // requested length of that read
+    // stall detection (log only; checked by the 1 s watch timer while open)
+    volatile LONG64           LogLastRxQpc;          // last RX URB with data
+    volatile LONG64           LogFirstUnansweredTxQpc; // first TX completed since the last RX (0 = none)
+    volatile LONG             LogTxSinceRx;          // TX URBs completed since the last RX
+    volatile LONG64           LogTxBytesSinceRx;
+    volatile LONG64           LogTxPendSinceQpc;     // when writes in flight went 0 -> 1
+    LONGLONG                  LogNoRespStartQpc;
+    LONGLONG                  LogNoRxUrbSinceQpc;
+    BOOLEAN                   LogNoRespActive;
+    BOOLEAN                   LogTxStuckActive;
+    BOOLEAN                   LogNoRxUrbActive;
+    volatile LONG             LogInD0;
+    ULONG                     LogTick;               // watch ticks, stats line every 60
+    volatile LONG             LogTxFailCount;        // per-port rate limit for write failure lines
+    BOOLEAN                   LogTxFailActive;       // write failure episode in progress (reported once)
+    volatile LONG             LogTxFailEpisodeCount; // failed writes in the current episode
+    LONGLONG                  LogTxFailStartQpc;
+    NTSTATUS                  LogTxFailLastStatus;
+    BOOLEAN                   LogIdleActive;         // idle read-poll fold in progress (read thread)
+    UCHAR                     LogIdlePhase;          // 0 waiting, 1 timeout held, 2 timed out, 3 re-arrive held
+    ULONG                     LogIdleSeq;            // ring slot of the READ waiting event being folded into
+    ULONG                     LogIdleLen;
+    ULONG                     LogIdleCase;
+    volatile LONG             LogEpPending;          // write-failure episode: folded counts not yet written to the ring
+    volatile LONG             LogEpTxFolded;         // identical failed writes counted instead of recorded
+    volatile LONG             LogEpWrFolded;         // identical write submissions counted instead of recorded
+    volatile LONG             LogEpRdFolded;         // idle read timeouts counted instead of recorded
+    volatile LONG             LogEpWtFolded;         // write-thread wake-ups counted instead of recorded
+    volatile LONG64           LogEpFoldStartQpc;     // first folded event since the last flush
+    volatile LONG64           LogEpFoldLastQpc;      // latest folded event since the last flush
+    ULONG                     LogEpLen;              // length of the write that started the episode
+    NTSTATUS                  LogEpStatus;           // status of the write that started the episode
+    UCHAR                     LogEpCap;              // bytes valid in LogEpData
+    UCHAR                     LogEpData[16];         // head of the last recorded failed write
+    LONGLONG                  LogRxWaitSinceQpc;     // ring has held data since (0 = ring empty)
+    BOOLEAN                   LogRxWaitActive;       // "RX data waiting, app not reading" reported
+
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 typedef struct _READ_BUFFER_PARAM
@@ -283,6 +414,8 @@ typedef struct _REQUEST_CONTEXT
     PDEVICE_CONTEXT pDevContext;
     PREAD_BUFFER_PARAM ReadBufferParam;
     size_t IntervalReadBytesCopied;
+    LONGLONG   LogSendQpc;      // log only: when the write URB was sent
+    ULONG      LogTimeoutMs;    // log only: write timeout applied to it
 } REQUEST_CONTEXT, *PREQUEST_CONTEXT;
 
 #pragma pack(push, 1)

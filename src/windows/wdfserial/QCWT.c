@@ -14,6 +14,7 @@ GENERAL DESCRIPTION
 *====*====*====*====*====*====*====*====*====*====*====*====*====*====*====*/
 
 #include "QCWT.h"
+#include "QCLOG.h"
 #include "QCUTILS.h"
 
 #ifdef EVENT_TRACING
@@ -72,6 +73,7 @@ void QCWT_EvtIoWrite
             ("<%ws> WIRP: QCWT_EvtIoWrite ERROR no USB pipe for write\n", pDevContext->PortName)
         );
         status = STATUS_INVALID_DEVICE_REQUEST;
+        QCLOG_NoteTxSendFail(pDevContext, Request, "no bulk OUT pipe", status, (ULONG)Length, TRUE);
         WdfRequestCompleteWithInformation(Request, status, 0);
     }
     else
@@ -86,6 +88,7 @@ void QCWT_EvtIoWrite
                 QCSER_DBG_LEVEL_ERROR,
                 ("<%ws> WIRP: QCWT_EvtIoWrite retrive input memory FAILED status: 0x%x\n", pDevContext->PortName, status)
             );
+            QCLOG_NoteTxSendFail(pDevContext, Request, "retrieve input memory", status, (ULONG)Length, TRUE);
             WdfRequestCompleteWithInformation(Request, status, 0);
         }
         else
@@ -106,6 +109,7 @@ void QCWT_EvtIoWrite
                     QCSER_DBG_LEVEL_ERROR,
                     ("<%ws> WIRP: QCWT_EvtIoWrite format URB FAILED status: 0x%x\n", pDevContext->PortName, status)
                 );
+                QCLOG_NoteTxSendFail(pDevContext, Request, "format URB", status, (ULONG)Length, TRUE);
                 WdfRequestCompleteWithInformation(Request, status, 0);
             }
             else
@@ -117,6 +121,12 @@ void QCWT_EvtIoWrite
                 InsertTailList(&pDevContext->WriteRequestPendingList, &pReqContext->Link);
                 pDevContext->WriteRequestPendingListLength++;
                 pDevContext->WriteRequestPendingListDataSize += Length;
+                QCLOG_UpdatePeak(&pDevContext->LogStats.TxPendingPeak, (ULONG)pDevContext->WriteRequestPendingListLength);
+                if (pDevContext->WriteRequestPendingListLength == 1)
+                {
+                    // log only: start of an in-flight period for the stuck-write check
+                    InterlockedExchange64(&pDevContext->LogTxPendSinceQpc, KeQueryPerformanceCounter(NULL).QuadPart);
+                }
                 QCSER_DbgPrint
                 (
                     QCSER_DBG_MASK_WRITE,
@@ -132,6 +142,9 @@ void QCWT_EvtIoWrite
                 {
                     writeTimeoutValue += (LONGLONG)pDevContext->Timeouts.WriteTotalTimeoutMultiplier * Length;
                 }
+                // log only: send time and timeout, read back in the completion routine
+                pReqContext->LogSendQpc = KeQueryPerformanceCounter(NULL).QuadPart;
+                pReqContext->LogTimeoutMs = (writeTimeoutValue > 0) ? (ULONG)writeTimeoutValue : 0;
                 if (writeTimeoutValue > 0)
                 {
                     WDF_REQUEST_SEND_OPTIONS writeRequestOptions;
@@ -149,9 +162,15 @@ void QCWT_EvtIoWrite
                 {
                     sendResult = WdfRequestSend(Request, ioTarget, WDF_NO_SEND_OPTIONS);
                 }
+                if (sendResult)
+                {
+                    QCLOG_RecordEvent(pDevContext, QCLOG_EV_WRITE_REQ, Request, STATUS_PENDING,
+                                      (ULONG)Length, (ULONG)writeTimeoutValue, (ULONG)pDevContext->WriteRequestPendingListLength, 0);
+                }
                 if (sendResult == FALSE)    // by default, async
                 {
                     status = WdfRequestGetStatus(Request);
+                    QCLOG_NoteTxSendFail(pDevContext, Request, "WdfRequestSend", status, (ULONG)Length, TRUE);
                     QCSER_DbgPrint
                     (
                         QCSER_DBG_MASK_WRITE,
@@ -211,8 +230,11 @@ VOID QCWT_EvtIoWriteCompletion
     PDEVICE_CONTEXT  pDevContext = (PDEVICE_CONTEXT)Context;
     PREQUEST_CONTEXT pReqContext = QCReqGetContext(Request);
     NTSTATUS         status = Params->IoStatus.Status;
-    ULONGLONG        writeLength = Params->Parameters.Usb.Completion->Parameters.PipeWrite.Length;  // the actual transfer length
+    PWDF_USB_REQUEST_COMPLETION_PARAMS usbParams = Params->Parameters.Usb.Completion;
+    ULONGLONG        writeLength = (usbParams != NULL) ? usbParams->Parameters.PipeWrite.Length : 0;  // the actual transfer length
+    ULONG            usbdStatus = (usbParams != NULL) ? (ULONG)usbParams->UsbdStatus : 0;
     ULONGLONG        bufferLength = 0;
+    BOOLEAN          isZlp = (WdfRequestGetIoQueue(Request) == NULL);
 
     if (pReqContext != NULL)
     {
@@ -231,6 +253,9 @@ VOID QCWT_EvtIoWriteCompletion
             pDevContext->WriteRequestPendingListLength--;
         }
         pDevContext->WriteRequestPendingListDataSize -= bufferLength;
+        // log only: a completion is progress for the stuck-write check
+        InterlockedExchange64(&pDevContext->LogTxPendSinceQpc,
+                              (pDevContext->WriteRequestPendingListLength > 0) ? KeQueryPerformanceCounter(NULL).QuadPart : 0);
 
         QCSER_DbgPrint
         (
@@ -240,6 +265,23 @@ VOID QCWT_EvtIoWriteCompletion
             pDevContext->WriteRequestPendingListLength, pDevContext->WriteRequestPendingListDataSize)
         );
         WdfSpinLockRelease(pDevContext->WriteRequestPendingListLock);
+    }
+
+    // packet history capture; on failure log what we tried to send
+    {
+        PVOID txData = NULL;
+        ULONG capLen = (ULONG)(NT_SUCCESS(status) ? writeLength : bufferLength);
+        if (!isZlp && (capLen > 0) &&
+            !NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, 1, &txData, NULL)))
+        {
+            txData = NULL;
+        }
+        QCLOG_RecordPacket(pDevContext, isZlp ? QCLOG_DIR_ZLP : QCLOG_DIR_TX, status, usbdStatus,
+                           isZlp ? 0 : capLen, txData);
+        // timeout / failure lines and unanswered-write tracking
+        // on failure the transferred length is 0; report what was asked to be sent
+        QCLOG_NoteTxComplete(pDevContext, pReqContext->LogSendQpc, pReqContext->LogTimeoutMs, status, usbdStatus,
+                             isZlp ? 0 : (ULONG)(NT_SUCCESS(status) ? writeLength : bufferLength));
     }
 
     if (NT_SUCCESS(status))
@@ -259,11 +301,11 @@ VOID QCWT_EvtIoWriteCompletion
             QCSER_DBG_MASK_WRITE,
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> WIRP: QCWT_EvtIoWriteCompletion request FAILED request: 0x%p, len: %llu/%llu, status: 0x%x, usbd status: 0x%x\n",
-            pDevContext->PortName, Request, writeLength, bufferLength, status, Params->Parameters.Usb.Completion->UsbdStatus)
+            pDevContext->PortName, Request, writeLength, bufferLength, status, usbdStatus)
         );
     }
 
-    if (WdfRequestGetIoQueue(Request) == NULL)
+    if (isZlp)
     {
         // driver created request, the only case is 0-len packet
         QCSER_DbgPrint
@@ -326,6 +368,8 @@ void QCWT_WriteRequestHandlerThread
 
     if (pWaitBlock == NULL)
     {
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_WRITE, "write thread wait block alloc FAILED, device FAILED");
+        QCLOG_DumpHistory(pDevContext, "write thread start failure", TRUE);
         WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
         bRunning = FALSE;
     }
@@ -359,6 +403,10 @@ void QCWT_WriteRequestHandlerThread
             QCSER_DBG_LEVEL_TRACE,
             ("<%ws> WIRP: QCWT_WriteRequestHandlerThread wakeup from event... status: 0x%x\n", pDevContext->PortName, status)
         );
+        if ((ULONG)status < WRITE_THREAD_RESUME_EVENT_COUNT)
+        {
+            QCLOG_RecordEvent(pDevContext, QCLOG_EV_WT_THREAD, NULL, STATUS_SUCCESS, (ULONG)status, 0, 0, 0);
+        }
         switch (status)
         {
             case WRITE_THREAD_FILE_CLOSE_EVENT:

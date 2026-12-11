@@ -19,6 +19,7 @@ GENERAL DESCRIPTION
 #include "QCSER.h"
 #include "QCINT.h"
 #include "QCUSB.h"
+#include "QCLOG.h"
 
 #ifdef EVENT_TRACING
 #include "QCWPP.h"
@@ -59,6 +60,7 @@ NTSTATUS QCINT_InitInterruptPipe(PDEVICE_CONTEXT pDevContext)
             QCSER_DBG_LEVEL_CRITICAL,
             ("<%ws> QCINT thread create FAILED status: 0x%x\n", pDevContext->PortName, ntStatus)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "interrupt thread create FAILED status: 0x%x", ntStatus);
         pDevContext->interruptThread = NULL;
     }
 
@@ -111,6 +113,8 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
             QCSER_DBG_LEVEL_ERROR,
             ("<%ws> QCINT: QCINT_ReadInterruptPipe No-Mem pWaitBlock\n", pDevContext->PortName)
         );
+        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "interrupt thread wait block alloc FAILED, device FAILED");
+        QCLOG_DumpHistory(pDevContext, "int thread start failure", TRUE);
         WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
         bRunning = FALSE;
     }
@@ -132,6 +136,8 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
                 QCSER_DBG_LEVEL_ERROR,
                 ("<%ws> QCINT: QCINT_ReadInterruptPipe pre-read request create FAILED status: 0x%x\n", pDevContext->PortName, status)
             );
+            QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "interrupt request create FAILED status: 0x%x, device FAILED", status);
+            QCLOG_DumpHistory(pDevContext, "int request create failure", TRUE);
             WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
             bRunning = FALSE;
         }
@@ -161,6 +167,8 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
                     QCSER_DBG_LEVEL_ERROR,
                     ("<%ws> QCINT: QCINT_ReadInterruptPipe pre-read memory create FAILED status: 0x%x\n", pDevContext->PortName, status)
                 );
+                QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "interrupt buffer create FAILED status: 0x%x, device FAILED", status);
+                QCLOG_DumpHistory(pDevContext, "int buffer create failure", TRUE);
                 WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                 bRunning = FALSE;
             }
@@ -202,6 +210,10 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
             NULL,
             pWaitBlock
         );
+        if ((ULONG)status < INT_PIPE_EVENT_COUNT)
+        {
+            QCLOG_RecordEvent(pDevContext, QCLOG_EV_INT_THREAD, NULL, STATUS_SUCCESS, (ULONG)status, 0, 0, 0);
+        }
         switch (status)
         {
             case INT_LPC_EVENT:
@@ -270,6 +282,12 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
                             QCSER_DBG_LEVEL_ERROR,
                             ("<%ws> QCINT: reset interrupt pipe FAILED_ (INT_COMPLETION): 0x%x, error count: %lu\n", pDevContext->PortName, status, errcnt)
                         );
+                        if (errcnt == 1)
+                        {
+                            // first error of a burst only
+                            QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CIRP, "interrupt URB failed status: 0x%x (first in burst)", status);
+                            QCLOG_DumpHistory(pDevContext, "int urb error", FALSE);
+                        }
                     }
                 }
 
@@ -315,6 +333,8 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
                             QCSER_DBG_LEVEL_ERROR,
                             ("<%ws> QCINT: interrupt pipe request FAILED after %d retries: 0x%x\n", pDevContext->PortName, errcnt, status)
                         );
+                        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CIRP, "interrupt pipe FAILED after %lu errors, last status: 0x%x, device FAILED", errcnt, status);
+                        QCLOG_DumpHistory(pDevContext, "int error limit", TRUE);
                         KeSetEvent(&pDevContext->IntThreadD0EntryReadyEvent, IO_NO_INCREMENT, FALSE);
                         WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                         break;
@@ -348,6 +368,8 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
                             QCSER_DBG_LEVEL_ERROR,
                             ("<%ws> QCINT: ReadInterruptPipe WdfRequestReuse FAILED status: 0x%x\n", pDevContext->PortName, status)
                         );
+                        QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_READ, "interrupt request reuse FAILED status: 0x%x, device FAILED", status);
+                        QCLOG_DumpHistory(pDevContext, "int request reuse failure", TRUE);
                         KeSetEvent(&pDevContext->IntThreadD0EntryReadyEvent, IO_NO_INCREMENT, FALSE);
                         WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                         break;
@@ -394,6 +416,8 @@ VOID QCINT_ReadInterruptPipe(PVOID pContext)
                                 QCSER_DBG_LEVEL_ERROR,
                                 ("<%ws> QCINT: reset interrupt pipe FAILED after %d retries: 0x%x\n", pDevContext->PortName, errcnt, status)
                             );
+                            QCLOG_CRITICAL(pDevContext, QCSER_DBG_MASK_CIRP, "interrupt pipe reset FAILED after %lu retries, status: 0x%x, device FAILED", errcnt, status);
+                            QCLOG_DumpHistory(pDevContext, "int pipe reset failure", TRUE);
                             KeSetEvent(&pDevContext->IntThreadD0EntryReadyEvent, IO_NO_INCREMENT, FALSE);
                             WdfDeviceSetFailed(pDevContext->Device, WdfDeviceFailedNoRestart);
                             break;
@@ -643,6 +667,24 @@ VOID QCINT_HandleSerialStateNotification(PDEVICE_CONTEXT pDevContext)
             ("<%ws> QCINT: USB parity err\n", pDevContext->PortName)
         );
     }
+    // control-plane line on change only (devices may repeat the same SERIAL_STATE)
+    InterlockedIncrement(&pDevContext->LogStats.SerialStateCount);
+    if (pUartStatus->usValue != pDevContext->LogLastSerialState)
+    {
+        USHORT v = pUartStatus->usValue;
+        QCLOG_INFO
+        (
+            pDevContext, QCSER_DBG_MASK_STATE,
+            "SERIAL_STATE 0x%04x -> 0x%04x: DCD=%u DSR=%u BRK=%u RI=%u FRAME=%u PARITY=%u OVERRUN=%u",
+            pDevContext->LogLastSerialState, v,
+            (v & USB_CDC_INT_RX_CARRIER) ? 1 : 0, (v & USB_CDC_INT_TX_CARRIER) ? 1 : 0,
+            (v & USB_CDC_INT_BREAK) ? 1 : 0, (v & USB_CDC_INT_RING) ? 1 : 0,
+            (v & USB_CDC_INT_FRAME_ERROR) ? 1 : 0, (v & USB_CDC_INT_PARITY_ERROR) ? 1 : 0,
+            (v & 0x40) ? 1 : 0  // bit 6 per CDC PSTN spec (USB_CDC_INT_OVERRUN is defined as 0x30)
+        );
+        pDevContext->LogLastSerialState = v;
+    }
+
     // usStatusBits = pUartStatus->usValue & US_BITS_MODEM_RAW;
     usStatusBits &= US_BITS_MODEM_RAW;
     QCSER_DbgPrint
@@ -700,10 +742,16 @@ void QCINT_InterruptPipeCompletion
     WDFCONTEXT  Context
 )
 {
-    UNREFERENCED_PARAMETER(Params);
     UNREFERENCED_PARAMETER(Target);
 
     PDEVICE_CONTEXT pDevContext = Context;
+    NTSTATUS        status = WdfRequestGetStatus(Request);
+    PWDF_USB_REQUEST_COMPLETION_PARAMS usbParams = Params->Parameters.Usb.Completion;
+    ULONG           len = (NT_SUCCESS(status) && (usbParams != NULL)) ? (ULONG)usbParams->Parameters.PipeRead.Length : 0;
+
+    // capture before waking the thread, which parses and reuses the buffer
+    QCLOG_RecordPacket(pDevContext, QCLOG_DIR_INT, status, (usbParams != NULL) ? (ULONG)usbParams->UsbdStatus : 0,
+                       min(len, pDevContext->MaxIntPacketSize), (len > 0) ? pDevContext->pInterruptBuffer : NULL);
     KeSetEvent(&pDevContext->InterruptCompletion, IO_NO_INCREMENT, FALSE);
     QCSER_DbgPrint
     (
