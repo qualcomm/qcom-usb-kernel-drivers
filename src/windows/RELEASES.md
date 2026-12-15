@@ -15,8 +15,10 @@ Qualcomm USB Host Drivers are built for Windows and are intended for use with Qu
 
 ---
 
-## [1.00.96.0]
-1. Test change to validate the automated develop -> main Windows CI/release pipeline (CI/release-automation testing, no functional driver changes).
+## [1.00.95.10]
+1. Serial Driver: Updated the Windows diagnostics description for PID 9144 to include MSM.
+2. Installer: Installation Bugfix.
+3. All Drivers: Support PID 0x9150.
 
 ## [1.00.95.6]
 1. All Drivers: Add qdcfgUI driver logging tool.
