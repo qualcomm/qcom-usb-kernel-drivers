@@ -29,12 +29,7 @@ GENERAL DESCRIPTION
 
 #define INT_OEM_NAMING       L"\\oem*.inf"
 #define INF_INSTALL_PATH     L"C:\\Windows\\Inf"
-
-#ifdef _WIN64
-#define INF_REMOVE_COMMAND   L"C:\\Windows\\System32\\pnputil.exe -f -d "
-#else
-#define INF_REMOVE_COMMAND   L"C:\\Windows\\Sysnative\\pnputil.exe -f -d "
-#endif
+#define INF_REMOVE_COMMAND   L"pnputil -f -d "
 
 enum class EXEC_MODE
 {

@@ -61,13 +61,13 @@ $Script:ToolProjects = @(
     @{
         Name               = "qdclr"
         SolutionPath       = "$SourceRoot\tools\qdclr\qdclr.sln"
-        SupportedPlatforms = @("x86", "x64", "arm64")
+        SupportedPlatforms = @("x64", "arm64")
         OutputFiles        = @("qdclr.exe")
     }
     @{
         Name               = "qdinstall"
         SolutionPath       = "$SourceRoot\tools\qdinstall\qdinstall.sln"
-        SupportedPlatforms = @("x86", "x64", "arm64")
+        SupportedPlatforms = @("x64", "arm64")
         OutputFiles        = @("qdinstall.exe")
     }
     @{

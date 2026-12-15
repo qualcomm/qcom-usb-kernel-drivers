@@ -7,11 +7,7 @@
 
 constexpr const wchar_t *COMMAND_QDCLR    = L".\\qdclr.exe";
 constexpr const wchar_t *COMMAND_WWANSVC  = L".\\tools\\qcmtusvc.exe";
-#ifdef _WIN64
 constexpr const wchar_t *COMMAND_PNPUTIL_MAIN = L"pnputil /add-driver \"";
-#else
-constexpr const wchar_t *COMMAND_PNPUTIL_MAIN = L"C:\\Windows\\Sysnative\\pnputil.exe /add-driver \"";
-#endif
 constexpr const wchar_t *COMMAND_PNPUTIL_OPTS = L"\" /subdirs /install /force";
 
 DWORD scan_for_hardware_changes()
