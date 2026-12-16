@@ -310,6 +310,7 @@ qcusbfilter.sys  = 1000
 %qcfilter.DeviceDesc9146%     = qcfilter, USB\VID_05C6&PID_9146
 %qcfilter.DeviceDesc9148%     = qcfilter, USB\VID_05C6&PID_9148
 %qcfilter.DeviceDesc9149%     = qcfilter, USB\VID_05C6&PID_9149
+%qcfilter.DeviceDesc9150%     = qcfilter, USB\VID_05C6&PID_9150
 
 [QualcommFilter.NTarm64]
 %qcfilter.DeviceDesc3197%     = qcfilter, USB\VID_05C6&PID_3197
@@ -593,6 +594,7 @@ qcusbfilter.sys  = 1000
 %qcfilter.DeviceDesc9146%     = qcfilter, USB\VID_05C6&PID_9146
 %qcfilter.DeviceDesc9148%     = qcfilter, USB\VID_05C6&PID_9148
 %qcfilter.DeviceDesc9149%     = qcfilter, USB\VID_05C6&PID_9149
+%qcfilter.DeviceDesc9150%     = qcfilter, USB\VID_05C6&PID_9150
 
 [qcfilter.NT]  
 ;-----------------------------------------------------------------
@@ -1088,3 +1090,4 @@ qcfilter.DeviceDesc9145     = "Qualcomm USB Composite Device 9145"
 qcfilter.DeviceDesc9146     = "Qualcomm USB Composite Device 9146"
 qcfilter.DeviceDesc9148     = "Qualcomm USB Composite Device 9148"
 qcfilter.DeviceDesc9149     = "Qualcomm USB Composite Device 9149"
+qcfilter.DeviceDesc9150     = "Qualcomm USB Composite Device 9150"
