@@ -12,7 +12,7 @@ Qualcomm USB host drivers providing logical representations of Qualcomm chipset-
 - **Open source repository:** https://github.com/qualcomm/qcom-usb-kernel-drivers.git
 - **Contributing:** If you are interested in contributing to the open-source Qualcomm USB Kernel Driver, please refer to [CONTRIBUTING.md](../../CONTRIBUTING.md), or raise an issue on GitHub for any query.
 - **Public QUD Wiki Reference:** https://qwiki.qualcomm.com/public/Qct-linux-usb-host-drivers
-- **Contacts:** `<host-drivers.team@qti.qualcomm.com>` — For any question or comment regarding QUD driver.
+- **Contacts:** `<host-drivers.team@qti.qualcomm.com>` - For any question or comment regarding QUD driver.
 
 ## Tools
 
@@ -22,6 +22,14 @@ Qualcomm USB host drivers providing logical representations of Qualcomm chipset-
 - For newer releases (1.0.6.0 and above): `/opt/qcom/QUD/tools/rmnet/rmnet_QMICall`
 
 ---
+
+## [1.0.6.9] - 2026-11-30
+  1. Fixed SPINOR flashing failure with "QTI TX timeout" via QUTS/PCAT. The driver no longer cancels a write while the target holds off the trailing zero-length packet (ZLP) during flash programming.
+  2. Increased the default write timeout from 2 s to 60 s. The wait is now killable, so a stuck transfer can always be ended by killing the application, without blocking the system or triggering hung-task warnings.
+  3. Added txTimeout and rxTimeout module parameters (ms) to configure the default write/read timeouts.
+  4. Added IOCTL_QTIDEV_SET_TIMEOUTS/IOCTL_QTIDEV_GET_TIMEOUTS to set write/read timeouts per device handle (0 = module default i.e 60 sec, 0xFFFFFFFF = no timeout).
+  5. Improved write failure logs to report the cause (data incomplete, ZLP not acknowledged, killed, or transfer failed) and the bytes sent.
+  6. Updated qcom-qud.service with qsc-cli support, ensuring that the service can install the QUD driver regardless of whether QUD was originally installed using qpm-cli or qsc-cli.
 
 ## [1.0.6.7] - 2026-09-16
 1. Extended support for Debian 13 ARM64 platform.
@@ -34,7 +42,6 @@ Qualcomm USB host drivers providing logical representations of Qualcomm chipset-
 2. Fix post installer script fails when installation attempted in read-only directory.
 3. Remove EUD product IDs from INFs.
 4. Fixed makefile to install individual driver modules.
-
 
 ## [1.0.6.4] - 2026-05-8
 1. First Debian package release of QUD v1.0.6.3 is now available on GitHub. Users can modify the driver source and generate a Debian package using the build-deb.sh script.
