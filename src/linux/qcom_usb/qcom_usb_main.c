@@ -29,6 +29,9 @@ int UrbRxSize=QTIDEV_RX_SIZE;//global RxSize variable
 int UrbTxSize=QTIDEV_TX_SIZE;//global TxSize variable
 static unsigned int txTimeout = QTIDEV_TX_TIMEOUT; // default write timeout (ms), per-device override via ioctl
 static unsigned int rxTimeout = QTIDEV_RX_TIMEOUT; // default read timeout (ms), per-device override via ioctl
+#ifdef QCUSB_TEST_ONLY
+static unsigned int lpcRxBufLen = QTIDEV_LPC_BULK_BUF_LEN; // Rx ring size (bytes) for LPC, applied at probe
+#endif
 int skip_open_handles = 0;
 
 static struct usb_driver qtiDevDriver;
@@ -131,7 +134,77 @@ static void QtiEnterSVEFlow(sQTIDevUSB *pDev)
     }
     qti_kfree(buffer);
 }
-#endif 
+#endif
+
+/* Rx ring size for this device type; LPC uses lpcRxBufLen, others QTIDEV_BULK_BUF_LEN */
+static unsigned int QtiGetRingBufLen(sQTIDevUSB *pDev)
+{
+    unsigned int ringLen = QTIDEV_BULK_BUF_LEN;
+
+#ifdef QCUSB_TEST_ONLY
+    if (pDev->mDevInfo.mDevInfInfo.mDevType == QTIDEV_INF_TYPE_LPC)
+    {
+        ringLen = lpcRxBufLen;
+        if (ringLen < QTIDEV_BULK_BUF_LEN)
+        {
+            ringLen = QTIDEV_BULK_BUF_LEN;
+        }
+        else if (ringLen > QTIDEV_MAX_BULK_BUF_LEN)
+        {
+            ringLen = QTIDEV_MAX_BULK_BUF_LEN;
+        }
+    }
+#endif
+    return ringLen;
+}
+
+/*
+ * (Re)allocate the Rx ring with ringLen usable bytes. Must be called in
+ * process context with no reads in progress (init or probe).
+ * A context with a device name (set when the device registers) is reused
+ * only by the same device, so its ring already has the requested size and
+ * is kept as is. A context without a name (initial pool, or a failed probe)
+ * can be taken by any interface and is resized here.
+ * If the new allocation fails, the existing ring is kept.
+ */
+static int QtiSetRingBufLen(sQTIDevUSB *pDev, unsigned int ringLen)
+{
+    sReadMemListCircular *pRing = &pDev->mBulkMemList.mReadBuffCircular;
+    unsigned char *pNewBuf;
+    unsigned char *pOldBuf;
+    unsigned long flags;
+
+    if ((pRing->mBulk_in_buffer != NULL) && (pRing->mBufflen == ringLen))
+    {
+        return 0;
+    }
+
+    pNewBuf = vzalloc(ringLen + QTIDEV_BULK_BUF_PAD);
+    if (pNewBuf == NULL)
+    {
+        if (pRing->mBulk_in_buffer != NULL)
+        {
+            QC_LOG_WARN(pDev,"Failed to allocate Rx ring of %u bytes, keeping %u bytes\n",
+                        ringLen, pRing->mBufflen);
+            return 0;
+        }
+        QC_LOG_ERR(pDev,"Failed to allocate vmalloc memory\n");
+        return -ENOMEM;
+    }
+
+    spin_lock_irqsave(&pDev->mBulkMemList.mReadMemLock, flags);
+    pOldBuf = pRing->mBulk_in_buffer;
+    pRing->mBulk_in_buffer = pNewBuf;
+    pRing->mBufflen = ringLen;
+    pRing->mStartIdx = 0;
+    pRing->mEndIdx = 0;
+    pRing->mBufEmptyStatus = true;
+    spin_unlock_irqrestore(&pDev->mBulkMemList.mReadMemLock, flags);
+
+    vfree(pOldBuf);
+    QC_LOG_INFO(pDev,"Rx ring size %u bytes\n", ringLen);
+    return 0;
+}
 
 static int QtiInitializeDeviceContext(sQTIDevUSB *dev)
 {
@@ -156,17 +229,11 @@ static int QtiInitializeDeviceContext(sQTIDevUSB *dev)
     dev->mLpcRead = 0;
     spin_lock_init(&dev->mTestLock);
 #endif
-#ifdef QDSS_INT_BULK_BUFFER
-    dev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer = vzalloc(QTIDEV_BULK_BUF_LEN+1024);
-    if (!dev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer) {
-        QC_LOG_ERR(dev,"Failed to allocate vmalloc memory\n");
+    /* default size; resized in probe once the device type is known */
+    if (QtiSetRingBufLen(dev, QTIDEV_BULK_BUF_LEN))
+    {
         return -ENOMEM;
     }
-    dev->mBulkMemList.mReadBuffCircular.mBufflen = QTIDEV_BULK_BUF_LEN;
-    dev->mBulkMemList.mReadBuffCircular.mStartIdx = 0;
-    dev->mBulkMemList.mReadBuffCircular.mEndIdx = 0;
-    dev->mBulkMemList.mReadBuffCircular.mBufEmptyStatus = true;
-#endif
     dev->mBulkInSize = UrbRxSize; // QTIDEV_RX_SIZE;
     QC_LOG_GLOBAL("URB Rx Size %zu\n", dev->mBulkInSize);
     return InitializeURB(dev);
@@ -426,7 +493,7 @@ static unsigned int ReadBufferFreeSpace(sQTIDevUSB *pDev)
 
     if (pDev->mBulkMemList.mReadBuffCircular.mBufEmptyStatus == true)
     {
-        freeSpace = QTIDEV_BULK_BUF_LEN;
+        freeSpace = buffLen;
     }
     else
     {
@@ -856,14 +923,14 @@ static bool ClearReadMemList(sQTIDevUSB *pDev)
     }
     pDev->mBulkUrbBuffListSize = 0;
 
-    if (pDev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer) {
-        QC_LOG_INFO(pDev,"reset vmalloc memory\n");
-        memset(pDev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer, 0, QTIDEV_BULK_BUF_LEN + 1024);
-    }
+    /*
+     * Reset the indexes only. Data outside mStartIdx..mEndIdx is never
+     * returned, so the ring is not cleared (this runs under a spinlock).
+     * mBufflen is kept; it matches the allocated ring.
+     */
     pDev->mBulkMemList.mReadBuffCircular.mStartIdx = 0;
     pDev->mBulkMemList.mReadBuffCircular.mEndIdx = 0;
     pDev->mBulkMemList.mReadBuffCircular.mBufEmptyStatus = true;
-    pDev->mBulkMemList.mReadBuffCircular.mBufflen = QTIDEV_BULK_BUF_LEN;
 
     return true;
 }
@@ -2974,7 +3041,6 @@ static bool AddToReadMemList(sQTIDevUSB *pDev,
     startIdx = pDev->mBulkMemList.mReadBuffCircular.mStartIdx;
     endIdx = pDev->mBulkMemList.mReadBuffCircular.mEndIdx;
 
-#ifdef QDSS_INT_BULK_BUFFER
     if (startIdx <= endIdx)
     {
         if ((startIdx == endIdx) && (pDev->mBulkMemList.mReadBuffCircular.mBufEmptyStatus == false))
@@ -3027,7 +3093,6 @@ static bool AddToReadMemList(sQTIDevUSB *pDev,
         return false;
     }
     pDev->mBulkMemList.mReadBuffCircular.mBufEmptyStatus = false;
-#endif
 
     return true;
 }
@@ -3531,6 +3596,8 @@ static void DeInitializeURB(sQTIDevUSB *pDev)
     if (pDev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer) {
         QC_LOG_INFO(pDev,"freeing up vmalloc memory\n");
         vfree(pDev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer);
+        pDev->mBulkMemList.mReadBuffCircular.mBulk_in_buffer = NULL;
+        pDev->mBulkMemList.mReadBuffCircular.mBufflen = 0;
     }
 
     return;
@@ -3905,6 +3972,15 @@ static int QTIDevUSBProbe(struct usb_interface *interface,
         QC_LOG_ERR(dev,"unable to get the bulk endpoint info\n");
         retval = -ENXIO;
         QtiReleaseDevice(dev); // qti_kfree(dev);
+        dev = NULL;
+        goto error;
+    }
+
+    /* device type is known now: size the Rx ring (larger for LPC) */
+    retval = QtiSetRingBufLen(dev, QtiGetRingBufLen(dev));
+    if (retval)
+    {
+        QtiReleaseDevice(dev);
         dev = NULL;
         goto error;
     }
@@ -4304,6 +4380,11 @@ MODULE_PARM_DESC(txTimeout, "Default write timeout in ms incl. ZLP, 0 = 60000, 4
 
 module_param( rxTimeout, uint, S_IRUGO | S_IWUSR );
 MODULE_PARM_DESC(rxTimeout, "Default read timeout in ms, 0 = 2000, 4294967295 = infinite (per-device override: IOCTL_QTIDEV_SET_TIMEOUTS)");
+
+#ifdef QCUSB_TEST_ONLY
+module_param( lpcRxBufLen, uint, S_IRUGO | S_IWUSR );
+MODULE_PARM_DESC(lpcRxBufLen, "Rx ring size in bytes for LPC devices, default 9 MB, range 3-256 MB, applied at next probe");
+#endif
 
 module_param(gQdssInfFilePath, charp, S_IRUGO | S_IWUSR );
 MODULE_PARM_DESC(gQdssInfFilePath, "Inf File location (Need complete path)");

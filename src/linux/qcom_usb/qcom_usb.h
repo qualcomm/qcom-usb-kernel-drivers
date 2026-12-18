@@ -59,11 +59,14 @@
 #define QTIDEV_TX_TIMEOUT        60000  // in milliseconds, default write timeout incl. ZLP (can modify txTimeout via IOCTL and module param)
 #define QTIDEV_TX_DRAIN_TIMEOUT  2000   // in milliseconds, wait for pending TX URBs on flush/disconnect
 #define QTIDEV_RX_TIMEOUT        2000  // in milliseconds, default read timeout (module param rxTimeout)
-#define QTIDEV_BULK_BUF_LEN      1024*1024*3 // 4000000//1024*1024*3
+#define QTIDEV_BULK_BUF_LEN      (1024*1024*3) // default Rx ring size for all interfaces
+#define QTIDEV_BULK_BUF_PAD      1024 // extra bytes allocated beyond the ring length
 #define QTIDEV_RETRY             3
 #define QTIDEV_SLEEP_TIMER       2 // in milliseconds
 
 #ifdef QCUSB_TEST_ONLY
+#define QTIDEV_LPC_BULK_BUF_LEN  (1024*1024*9) // default Rx ring size for LPC (module param lpcRxBufLen)
+#define QTIDEV_MAX_BULK_BUF_LEN  (1024*1024*256) // upper limit for lpcRxBufLen
 #define QTIDEV_RX_SIZE           1024*512
 #define QTIDEV_TX_SIZE           1024*128
 #else
@@ -125,7 +128,6 @@ struct qtidev_timeouts {
 #endif
 
 #define QDSS_DIAG_MERGE
-#define QDSS_INT_BULK_BUFFER
 
 typedef enum eRxType
 {
@@ -238,7 +240,6 @@ typedef struct sReadMemList
     struct sReadMemList *mpNext;
 } sReadMemList;
 
-#ifdef QDSS_INT_BULK_BUFFER
 typedef struct sReadMemListCircular
 {
     unsigned char        *mBulk_in_buffer; /* the buffer to receive */
@@ -247,8 +248,6 @@ typedef struct sReadMemListCircular
     unsigned int         mBufflen;
     bool                 mBufEmptyStatus;
 } sReadMemListCircular;
-
-#endif
 
 typedef struct sBulkMemList
 {
