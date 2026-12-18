@@ -17,6 +17,7 @@ GENERAL DESCRIPTION
 
 #include "QCMAIN.h"
 #include "QCPNP.h"
+#include "QCLOG.h"
 
 #ifdef EVENT_TRACING
 #include "QCWPP.h"
@@ -77,6 +78,13 @@ DriverEntry
 
     if (NT_SUCCESS(status))
     {
+        // Start the critical-event text log; failure is non-fatal
+        if (NT_SUCCESS(QCLOG_Initialize()))
+        {
+            // boot/load marker so each driver session is visible in the critical log
+            QCLOG_Write(NULL, QCSER_DBG_MASK_CONTROL, QCSER_DBG_LEVEL_INFO, __FUNCTION__, __LINE__, "driver loaded");
+        }
+
         // Store the service path
         status = QCMAIN_AllocateUnicodeString
         (

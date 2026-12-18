@@ -19,6 +19,7 @@ GENERAL DESCRIPTION
 #include "QCSER.h"
 #include "QCUSB.h"
 #include "QCUTILS.h"
+#include "QCLOG.h"
 
 #ifdef EVENT_TRACING
 #include "QCWPP.h"
@@ -2428,6 +2429,7 @@ VOID QCSER_CompleteWomRequest(PDEVICE_CONTEXT pDevContext, NTSTATUS outStatus, U
         {
             info = sizeof(ULONG);
         }
+        QCLOG_RecordEvent(pDevContext, QCLOG_EV_WOM_DONE, request, outStatus, outValue, 0, 0, 0);
         WdfRequestCompleteWithInformation(request, outStatus, info);
     }
 

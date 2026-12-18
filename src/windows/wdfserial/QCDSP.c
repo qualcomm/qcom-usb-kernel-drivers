@@ -17,11 +17,220 @@ GENERAL DESCRIPTION
 #include "QCSER.h"
 #include "QCPNP.h"
 #include "QCUTILS.h"
+#include "QCLOG.h"
 
 #ifdef EVENT_TRACING
 #include "QCWPP.h"
 #include "QCDSP.tmh"
 #endif
+
+#define QCDSP_LOG_IOCTL_FAIL_MAX    16   // failed-IOCTL lines per open
+
+static const PCSTR gQcDspParity[] = { "none", "odd", "even", "mark", "space" };
+static const PCSTR gQcDspStop[]   = { "1", "1.5", "2" };
+
+// FNV-1a over the decoded text; identifies back-to-back repeats of the same control op.
+static ULONG64 QcDspSig(PCSTR Text)
+{
+    ULONG64 h = 0xCBF29CE484222325ULL;
+    while (*Text != 0)
+    {
+        h = (h ^ (UCHAR)*Text++) * 0x100000001B3ULL;
+    }
+    return h | 1;
+}
+
+/****************************************************************************
+ * QcDspLogControl - every IOCTL goes into the flow ring; every SET-type
+ * IOCTL is also written to the text log decoded (identical back-to-back
+ * repeats collapsed). Called before completion so input buffers are valid.
+ ****************************************************************************/
+static VOID QcDspLogControl
+(
+    PDEVICE_CONTEXT pDevContext,
+    WDFREQUEST      Request,
+    ULONG           IoControlCode,
+    NTSTATUS        status,
+    ULONG_PTR       information
+)
+{
+    CHAR    text[192];
+    ULONG64 sig;
+
+    // GET-type IOCTLs are what apps poll: record returned values, fold identical repeats
+    if (NT_SUCCESS(status))
+    {
+        ULONG v1 = 0, v2 = 0;
+        BOOLEAN isPoll = TRUE;
+        switch (IoControlCode)
+        {
+            case IOCTL_SERIAL_GET_COMMSTATUS:
+                v1 = pDevContext->SerialStatus.AmountInInQueue;
+                v2 = pDevContext->SerialStatus.AmountInOutQueue;
+                break;
+            case IOCTL_SERIAL_GET_MODEMSTATUS:
+                v1 = pDevContext->ModemStatusReg;
+                break;
+            case IOCTL_SERIAL_GET_DTRRTS:
+                v1 = pDevContext->ModemControlReg & (SERIAL_DTR_STATE | SERIAL_RTS_STATE);
+                break;
+            case IOCTL_SERIAL_GET_WAIT_MASK:
+                v1 = pDevContext->WaitMask;
+                break;
+            case IOCTL_SERIAL_GET_BAUD_RATE:
+            case IOCTL_SERIAL_GET_LINE_CONTROL:
+            case IOCTL_SERIAL_GET_TIMEOUTS:
+            case IOCTL_SERIAL_GET_HANDFLOW:
+            case IOCTL_SERIAL_GET_CHARS:
+            case IOCTL_SERIAL_GET_PROPERTIES:
+            case IOCTL_SERIAL_GET_STATS:
+                break;
+            default:
+                isPoll = FALSE;
+                break;
+        }
+        if (isPoll)
+        {
+            QCLOG_RecordPoll(pDevContext, IoControlCode, Request, status, (ULONG)information, v1, v2);
+            return;  // GET-type IOCTLs: flow history only
+        }
+    }
+
+    QCLOG_RecordEvent(pDevContext, QCLOG_EV_IOCTL, Request, status, IoControlCode, (ULONG)information, 0, 0);
+
+    if (!NT_SUCCESS(status))
+    {
+        QCLOG_FlushControlRepeat(pDevContext);
+        pDevContext->LogLastCtlSig = 0;
+        if (InterlockedIncrement(&pDevContext->LogIoctlFailCount) <= QCDSP_LOG_IOCTL_FAIL_MAX)
+        {
+            QCLOG_ERROR(pDevContext, QCSER_DBG_MASK_CONTROL, "IOCTL 0x%x FAILED status: 0x%x", IoControlCode, status);
+        }
+        return;
+    }
+
+    text[0] = 0;
+    switch (IoControlCode)
+    {
+        case IOCTL_SERIAL_SET_BAUD_RATE:
+        {
+            PSERIAL_BAUD_RATE p = NULL;
+            if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(SERIAL_BAUD_RATE), (PVOID *)&p, NULL)))
+            {
+                RtlStringCbPrintfA(text, sizeof(text), "SET_BAUD_RATE %lu", p->BaudRate);
+            }
+            break;
+        }
+        case IOCTL_SERIAL_SET_LINE_CONTROL:
+        {
+            PSERIAL_LINE_CONTROL p = NULL;
+            if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(SERIAL_LINE_CONTROL), (PVOID *)&p, NULL)))
+            {
+                RtlStringCbPrintfA(text, sizeof(text), "SET_LINE_CONTROL data=%u parity=%s stop=%s",
+                                   (ULONG)p->WordLength,
+                                   (p->Parity < RTL_NUMBER_OF(gQcDspParity)) ? gQcDspParity[p->Parity] : "?",
+                                   (p->StopBits < RTL_NUMBER_OF(gQcDspStop)) ? gQcDspStop[p->StopBits] : "?");
+            }
+            break;
+        }
+        case IOCTL_SERIAL_SET_HANDFLOW:
+        {
+            PSERIAL_HANDFLOW h = &pDevContext->HandFlow;  // copied in by QCSER_SetHandflow
+            RtlStringCbPrintfA(text, sizeof(text), "SET_HANDFLOW ctrl=0x%x replace=0x%x xon=%ld xoff=%ld (CTS=%u DSR=%u autoTX=%u autoRX=%u)",
+                               h->ControlHandShake, h->FlowReplace, h->XonLimit, h->XoffLimit,
+                               (h->ControlHandShake & SERIAL_CTS_HANDSHAKE) ? 1 : 0,
+                               (h->ControlHandShake & SERIAL_DSR_HANDSHAKE) ? 1 : 0,
+                               (h->FlowReplace & SERIAL_AUTO_TRANSMIT) ? 1 : 0,
+                               (h->FlowReplace & SERIAL_AUTO_RECEIVE) ? 1 : 0);
+            break;
+        }
+        case IOCTL_SERIAL_SET_TIMEOUTS:
+        {
+            PSERIAL_TIMEOUTS t = &pDevContext->Timeouts;  // copied in by QCSER_SetTimeout
+            RtlStringCbPrintfA(text, sizeof(text), "SET_TIMEOUTS RI=%lu RM=%lu RC=%lu WM=%lu WC=%lu (read case %u)",
+                               t->ReadIntervalTimeout, t->ReadTotalTimeoutMultiplier, t->ReadTotalTimeoutConstant,
+                               t->WriteTotalTimeoutMultiplier, t->WriteTotalTimeoutConstant,
+                               (ULONG)pDevContext->ReadTimeout.ucTimeoutType);
+            break;
+        }
+        case IOCTL_SERIAL_SET_WAIT_MASK:
+            RtlStringCbPrintfA(text, sizeof(text), "SET_WAIT_MASK 0x%x", pDevContext->WaitMask);
+            break;
+        case IOCTL_SERIAL_SET_DTR:
+        case IOCTL_SERIAL_CLR_DTR:
+        case IOCTL_SERIAL_SET_RTS:
+        case IOCTL_SERIAL_CLR_RTS:
+            RtlStringCbPrintfA(text, sizeof(text), "%s -> DTR=%u RTS=%u",
+                               (IoControlCode == IOCTL_SERIAL_SET_DTR) ? "SET_DTR" :
+                               (IoControlCode == IOCTL_SERIAL_CLR_DTR) ? "CLR_DTR" :
+                               (IoControlCode == IOCTL_SERIAL_SET_RTS) ? "SET_RTS" : "CLR_RTS",
+                               (pDevContext->ModemControlReg & SERIAL_DTR_STATE) ? 1 : 0,
+                               (pDevContext->ModemControlReg & SERIAL_RTS_STATE) ? 1 : 0);
+            break;
+        case IOCTL_SERIAL_PURGE:
+        {
+            PULONG mask = NULL;
+            if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(ULONG), (PVOID *)&mask, NULL)))
+            {
+                RtlStringCbPrintfA(text, sizeof(text), "PURGE 0x%x%s%s%s%s", *mask,
+                                   (*mask & SERIAL_PURGE_TXABORT) ? " TXABORT" : "", (*mask & SERIAL_PURGE_RXABORT) ? " RXABORT" : "",
+                                   (*mask & SERIAL_PURGE_TXCLEAR) ? " TXCLEAR" : "", (*mask & SERIAL_PURGE_RXCLEAR) ? " RXCLEAR" : "");
+            }
+            break;
+        }
+        case IOCTL_SERIAL_SET_CHARS:
+        {
+            PSERIAL_CHARS c = NULL;
+            if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(SERIAL_CHARS), (PVOID *)&c, NULL)))
+            {
+                RtlStringCbPrintfA(text, sizeof(text), "SET_CHARS eof=0x%02x err=0x%02x brk=0x%02x evt=0x%02x xon=0x%02x xoff=0x%02x",
+                                   c->EofChar, c->ErrorChar, c->BreakChar, c->EventChar, c->XonChar, c->XoffChar);
+            }
+            break;
+        }
+        case IOCTL_SERIAL_SET_QUEUE_SIZE:
+        {
+            PSERIAL_QUEUE_SIZE q = NULL;
+            if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(SERIAL_QUEUE_SIZE), (PVOID *)&q, NULL)))
+            {
+                RtlStringCbPrintfA(text, sizeof(text), "SET_QUEUE_SIZE in=%lu out=%lu", q->InSize, q->OutSize);
+            }
+            break;
+        }
+        case IOCTL_SERIAL_IMMEDIATE_CHAR:
+        {
+            PUCHAR ch = NULL;
+            if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(UCHAR), (PVOID *)&ch, NULL)))
+            {
+                RtlStringCbPrintfA(text, sizeof(text), "IMMEDIATE_CHAR 0x%02x", *ch);
+            }
+            break;
+        }
+        case IOCTL_SERIAL_SET_BREAK_ON:   RtlStringCbCopyA(text, sizeof(text), "SET_BREAK_ON");  break;
+        case IOCTL_SERIAL_SET_BREAK_OFF:  RtlStringCbCopyA(text, sizeof(text), "SET_BREAK_OFF"); break;
+        case IOCTL_SERIAL_SET_XON:        RtlStringCbCopyA(text, sizeof(text), "SET_XON");       break;
+        case IOCTL_SERIAL_SET_XOFF:       RtlStringCbCopyA(text, sizeof(text), "SET_XOFF");      break;
+        case IOCTL_SERIAL_RESET_DEVICE:   RtlStringCbCopyA(text, sizeof(text), "RESET_DEVICE");  break;
+        case IOCTL_SERIAL_CLEAR_STATS:    RtlStringCbCopyA(text, sizeof(text), "CLEAR_STATS");   break;
+        case IOCTL_SERIAL_LSRMST_INSERT:  RtlStringCbCopyA(text, sizeof(text), "LSRMST_INSERT"); break;
+        default:
+            return;  // GET-type IOCTLs: flow history only
+    }
+
+    if (text[0] == 0)
+    {
+        return;
+    }
+    sig = QcDspSig(text);
+    if (sig == pDevContext->LogLastCtlSig)
+    {
+        InterlockedIncrement(&pDevContext->LogCtlRepeat);  // same op back-to-back (e.g. polling apps)
+        return;
+    }
+    QCLOG_FlushControlRepeat(pDevContext);
+    pDevContext->LogLastCtlSig = sig;
+    QCLOG_INFO(pDevContext, QCSER_DBG_MASK_CONTROL, "IOCTL %s", text);
+}
 
 /****************************************************************************
  *
@@ -585,6 +794,12 @@ void QCDSP_EvtIoDeviceControl
             break;
 #endif // QCUSB_MUX_PROTOCOL
 
+        case IOCTL_QCSER_LOG_DUMP:
+            // on-demand history + stats; rate limited so a caller cannot crowd out critical lines
+            QCLOG_DumpHistory(pDevContext, "ioctl request", FALSE);
+            status = STATUS_SUCCESS;
+            break;
+
         case IOCTL_QCUSB_SYSTEM_POWER:
         case IOCTL_QCUSB_DEVICE_POWER:
         case IOCTL_QCUSB_SEND_CONTROL:
@@ -600,9 +815,15 @@ void QCDSP_EvtIoDeviceControl
             break;
     }
 
+    QcDspLogControl(pDevContext, Request, IoControlCode, status, information);
     WdfRequestCompleteWithInformation(Request, status, information);
 
 exit:
+    if (status == STATUS_PENDING)
+    {
+        // WAIT_ON_MASK / notify / device-id: completion is recorded where they finish
+        QCLOG_RecordEvent(pDevContext, QCLOG_EV_IOCTL, Request, STATUS_PENDING, IoControlCode, 0, 0, 0);
+    }
     QCSER_DbgPrint
     (
         QCSER_DBG_MASK_CONTROL,
