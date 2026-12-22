@@ -236,11 +236,14 @@ static char* find_chars_or_comment(const char* s, const char* chars)
     return (char*)s;
 }
 
-/* Version of strncpy that ensures dest (size bytes) is null-terminated. */
+/* Copy src to dest (size bytes), always null-terminated and zero-padded.
+ * strncpy() is no longer available in newer kernels; strscpy_pad() keeps the
+ * same padding behaviour. */
 static char* strncpy0(char* dest, const char* src, size_t size)
 {
-    strncpy(dest, src, size);
-    dest[size - 1] = '\0';
+    if (size == 0)
+        return dest;
+    strscpy_pad(dest, src, size);
     return dest;
 }
 
@@ -404,7 +407,7 @@ static void updateDevStringInfo(fileInfo_t *pFileInfo, char *key, char *value)
     if (!strlen(info->mpKey))
     {
         strncpy0(info->mpKey,
-                QTIDEV_INF_DEFAULT_VENDOR, strlen(QTIDEV_INF_DEFAULT_VENDOR));
+                QTIDEV_INF_DEFAULT_VENDOR, QTIDEV_INF_MAX_KEY_SIZE);
     }
 
     return;
