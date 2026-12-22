@@ -1,6 +1,6 @@
 /*
-    Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
-    SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+	SPDX-License-Identifier: BSD-3-Clause
 */
 
 #ifndef STRUCTS_H
@@ -27,7 +27,7 @@
 #include <linux/usb/cdc.h>
 #include <linux/proc_fs.h>  /* Necessary because we use the proc fs */
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,11,0))
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0))
 #include <linux/sched.h>
 #else
 #include <linux/sched/signal.h>
@@ -43,8 +43,9 @@
  * is always FALSE.
  * For example:
  * RHEL_RELEASE_VERSION(9,1) = (9<<8)|1 = 2305
- * so  0 >= 2305  evaluates to FALSE on Ubuntu/Debian/etc. */
-#define RHEL_RELEASE_VERSION(x,y) (((x) << 8) | (y))
+ * so  0 >= 2305  evaluates to FALSE on Ubuntu/Debian/etc.
+ */
+#define RHEL_RELEASE_VERSION(x, y) (((x) << 8) | (y))
 #endif
 
 #define MAX_MUX_DEVICES 3
@@ -59,24 +60,24 @@
 #define DL_AGGREGATION_MAX_DATAGRAMS   0x20
 #define RX_URB_SIZE                  DL_AGGREGATION_MAX_SIZE
 
-#define READ_TIMEOUT 60*30 //(30 seconds)    
-#define WRITE_TIMEOUT 60*30 //(30 seconds)    
+#define READ_TIMEOUT (60*30) //(30 seconds)
+#define WRITE_TIMEOUT (60*30) //(30 seconds)
 
 /* Restart the timer, if amount of datagrams is less than given value */
 #define	CDC_NCM_RESTART_TIMER_DATAGRAM_CNT	3
 #define	CDC_NCM_TIMER_PENDING_CNT		2
 #define CDC_NCM_TIMER_INTERVAL_MAX		(U32_MAX / NSEC_PER_MSEC)
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION( 2,6,24 ))
-   #include "usbnet.h"
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 24))
+	#include "usbnet.h"
 #else
-   #include <linux/usb/usbnet.h>
+	#include <linux/usb/usbnet.h>
 #endif
 
-#if (LINUX_VERSION_CODE > KERNEL_VERSION( 2,6,25 ))
-   #include <linux/fdtable.h>
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 25))
+	#include <linux/fdtable.h>
 #else
-   #include <linux/file.h>
+	#include <linux/file.h>
 #endif
 
 #include "qtiDevInf.h"
@@ -86,11 +87,10 @@ struct sGobiUSBNet;
 
 struct sQMIDev;
 
-typedef struct ipv6_addr
-{
-   u8         ipv6addr[16];
-   u8         prefix;
-}__attribute__((__packed__)) ipv6_addr;
+typedef struct ipv6_addr {
+	u8         ipv6addr[16];
+	u8         prefix;
+} __packed ipv6_addr;
 
 
 /*=========================================================================*/
@@ -98,19 +98,18 @@ typedef struct ipv6_addr
 //
 //    Structure that defines an entry in a Read Memory linked list
 /*=========================================================================*/
-typedef struct sReadMemList
-{
-   /* Data buffer */
-   void *                     mpData;
-   
-   /* Transaction ID */
-   u16                        mTransactionID;
+typedef struct sReadMemList {
+	/* Data buffer */
+	void *mpData;
 
-   /* Size of data buffer */
-   u16                        mDataSize;
+	/* Transaction ID */
+	u16                        mTransactionID;
 
-   /* Next entry in linked list */
-   struct list_head   node;
+	/* Size of data buffer */
+	u16                        mDataSize;
+
+	/* Next entry in linked list */
+	struct list_head   node;
 
 } sReadMemList;
 
@@ -119,19 +118,18 @@ typedef struct sReadMemList
 //
 //    Structure that defines an entry in a Notification linked list
 /*=========================================================================*/
-typedef struct sNotifyList
-{
-   /* Function to be run when data becomes available */
-   void                  (* mpNotifyFunct)(struct sGobiUSBNet *, u16, void *, struct sQMIDev *);
-   
-   /* Transaction ID */
-   u16                   mTransactionID;
+typedef struct sNotifyList {
+	/* Function to be run when data becomes available */
+	void                  (*mpNotifyFunct)(struct sGobiUSBNet *pDev, u16 clientID, void *pData, struct sQMIDev *QMIDev);
 
-   /* Data to provide as parameter to mpNotifyFunct */
-   void *                mpData;
-   
-   /* Next entry in linked list */
-   struct list_head   node;
+	/* Transaction ID */
+	u16                   mTransactionID;
+
+	/* Data to provide as parameter to mpNotifyFunct */
+	void *mpData;
+
+	/* Next entry in linked list */
+	struct list_head   node;
 
 } sNotifyList;
 
@@ -140,13 +138,12 @@ typedef struct sNotifyList
 //
 //    Structure that defines an entry in a URB linked list
 /*=========================================================================*/
-typedef struct sURBList
-{
-   /* The current URB */
-   struct urb *       mpURB;
+typedef struct sURBList {
+	/* The current URB */
+	struct urb *mpURB;
 
-   /* Next entry in linked list */
-   struct list_head   node;
+	/* Next entry in linked list */
+	struct list_head   node;
 
 } sURBList;
 
@@ -156,41 +153,42 @@ typedef struct sURBList
 //    Structure that defines an entry in a Client Memory linked list
 //      Stores data specific to a Service Type and Client ID
 /*=========================================================================*/
-typedef struct sClientMemList
-{
-   /* Client ID for this Client */
-   u16                          mClientID;
+typedef struct sClientMemList {
+	/* Client ID for this Client */
+	u16                          mClientID;
 
-   /* Linked list of Read entries */
-   /*    Stores data read from device before sending to client */
-   sReadMemList *               mpList;
+	/* Linked list of Read entries */
+	/*    Stores data read from device before sending to client */
+	sReadMemList *mpList;
 
-   /* list head for sReadMemList */
-   struct list_head            mList;
-   
-   /* Linked list of Notification entries */
-   /*    Stores notification functions to be run as data becomes 
-         available or the device is removed */
-   sNotifyList *                mpReadNotifyList;
+	/* list head for sReadMemList */
+	struct list_head            mList;
 
-   /* list head for sNotifyList */
-   struct list_head            mReadNotifyList;
+	/* Linked list of Notification entries */
+	/*    Stores notification functions to be run as data becomes
+	 * available or the device is removed
+	 */
+	sNotifyList *mpReadNotifyList;
 
-   /* Linked list of URB entries */
-   /*    Stores pointers to outstanding URBs which need canceled 
-         when the client is deregistered or the device is removed */
-   sURBList *                   mpURBList;
+	/* list head for sNotifyList */
+	struct list_head            mReadNotifyList;
 
-   /* list head for sURBList */
-   struct list_head            mURBList;
-   
-   /* Next entry in linked list */
-   struct list_head   node;
+	/* Linked list of URB entries */
+	/*    Stores pointers to outstanding URBs which need canceled
+	 * when the client is deregistered or the device is removed
+	 */
+	sURBList *mpURBList;
 
-   /* Wait queue object for poll() */
-   wait_queue_head_t    mWaitQueue;
+	/* list head for sURBList */
+	struct list_head            mURBList;
 
-   //
+	/* Next entry in linked list */
+	struct list_head   node;
+
+	/* Wait queue object for poll() */
+	wait_queue_head_t    mWaitQueue;
+
+	//
 
 } sClientMemList;
 
@@ -200,22 +198,21 @@ typedef struct sClientMemList
 //    Structure that defines a USB Setup packet for Control URBs
 //    Taken from USB CDC specifications
 /*=========================================================================*/
-typedef struct sURBSetupPacket
-{
-   /* Request type */
-   u8    mRequestType;
+typedef struct sURBSetupPacket {
+	/* Request type */
+	u8    mRequestType;
 
-   /* Request code */
-   u8    mRequestCode;
+	/* Request code */
+	u8    mRequestCode;
 
-   /* Value */
-   u16   mValue;
+	/* Value */
+	u16   mValue;
 
-   /* Index */
-   u16   mIndex;
+	/* Index */
+	u16   mIndex;
 
-   /* Length of Control URB */
-   u16   mLength;
+	/* Length of Control URB */
+	u16   mLength;
 
 } sURBSetupPacket;
 
@@ -227,42 +224,41 @@ typedef struct sURBSetupPacket
 // Struct sAutoPM
 //
 //    Structure used to manage AutoPM thread which determines whether the
-//    device is in use or may enter autosuspend.  Also submits net 
+//    device is in use or may enter autosuspend.  Also submits net
 //    transmissions asynchronously.
 /*=========================================================================*/
-typedef struct sAutoPM
-{
-   struct list_head node;
+typedef struct sAutoPM {
+	struct list_head node;
 
-   /* Thread for atomic autopm function */
-   struct task_struct *       mpThread;
+	/* Thread for atomic autopm function */
+	struct task_struct *mpThread;
 
-   /* Signal for completion when it's time for the thread to work */
-   struct completion          mThreadDoWork;
+	/* Signal for completion when it's time for the thread to work */
+	struct completion          mThreadDoWork;
 
-   /* Time to exit? */
-   bool                       mbExit;
+	/* Time to exit? */
+	bool                       mbExit;
 
-   /* List of URB's queued to be sent to the device */
-   sURBList *                 mpURBList;
+	/* List of URB's queued to be sent to the device */
+	sURBList *mpURBList;
 
-   /* list head for sURBList */
-   struct list_head            mURBList;
+	/* list head for sURBList */
+	struct list_head            mURBList;
 
-   /* URB list lock (for adding and removing elements) */
-   spinlock_t                 mURBListLock;
+	/* URB list lock (for adding and removing elements) */
+	spinlock_t                 mURBListLock;
 
-   /* Length of the URB list */
-   atomic_t                   mURBListLen;
-   
-   /* Active URB */
-   struct urb *               mpActiveURB;
+	/* Length of the URB list */
+	atomic_t                   mURBListLen;
 
-   /* Active URB lock (for adding and removing elements) */
-   spinlock_t                 mActiveURBLock;
-   
-   /* Duplicate pointer to USB device interface */
-   struct usb_interface *     mpIntf;
+	/* Active URB */
+	struct urb *mpActiveURB;
+
+	/* Active URB lock (for adding and removing elements) */
+	spinlock_t                 mActiveURBLock;
+
+	/* Duplicate pointer to USB device interface */
+	struct usb_interface *mpIntf;
 
 } sAutoPM;
 
@@ -271,79 +267,78 @@ typedef struct sAutoPM
 //
 //    Structure that defines the data for the QMI device
 /*=========================================================================*/
-typedef struct sQMIDev
-{
-   struct list_head   node;
-   
-   /* Device number */
-   dev_t                      mDevNum;
+typedef struct sQMIDev {
+	struct list_head   node;
 
-   /* Device class */
-   struct class *             mpDevClass;
+	/* Device number */
+	dev_t                      mDevNum;
 
-   /* cdev struct */
-   struct cdev                mCdev;
+	/* Device class */
+	struct class *mpDevClass;
 
-   /* is mCdev initialized? */
-   bool                       mbCdevIsInitialized;
+	/* cdev struct */
+	struct cdev                mCdev;
 
-   /* Pointer to read URB */
-   struct urb *               mpReadURB;
+	/* is mCdev initialized? */
+	bool                       mbCdevIsInitialized;
 
-   /* Read setup packet */
-   sURBSetupPacket *          mpReadSetupPacket;
+	/* Pointer to read URB */
+	struct urb *mpReadURB;
 
-   /* Read buffer attached to current read URB */
-   void *                     mpReadBuffer;
-   
-   /* Inturrupt URB */
-   /*    Used to asynchronously notify when read data is available */
-   struct urb *               mpIntURB;
+	/* Read setup packet */
+	sURBSetupPacket *mpReadSetupPacket;
 
-   /* Buffer used by Inturrupt URB */
-   void *                     mpIntBuffer;
-   
-   /* Pointer to memory linked list for all clients */
-   sClientMemList *           mpClientMemList;
+	/* Read buffer attached to current read URB */
+	void *mpReadBuffer;
 
-   /* list head for ClientMemList */
-   struct list_head            mClientMemList;
-   
-   /* Spinlock for client Memory entries */
-   spinlock_t                 mClientMemLock;
+	/* Inturrupt URB */
+	/*    Used to asynchronously notify when read data is available */
+	struct urb *mpIntURB;
 
-   /* Transaction ID associated with QMICTL "client" */
-   atomic_t                   mQMICTLTransactionID;
+	/* Buffer used by Inturrupt URB */
+	void *mpIntBuffer;
 
-   /* Transaction ID associated with QMI "client" */
-   unsigned short             mQMITransactionID;
+	/* Pointer to memory linked list for all clients */
+	sClientMemList *mpClientMemList;
 
-   /*MuxId*/
-   unsigned short             MuxId;
+	/* list head for ClientMemList */
+	struct list_head            mClientMemList;
 
-   unsigned int               debug;
+	/* Spinlock for client Memory entries */
+	spinlock_t                 mClientMemLock;
 
-   unsigned int               logLevel;/*Adding to store log level for the adapter*/
+	/* Transaction ID associated with QMICTL "client" */
+	atomic_t                   mQMICTLTransactionID;
 
-   char                       mdeviceName[QMIDEV_MAX_VALUE_NAME];
+	/* Transaction ID associated with QMI "client" */
+	unsigned short             mQMITransactionID;
 
-   unsigned int               IPv4Addr;
+	/*MuxId*/
+	unsigned short             MuxId;
 
-   unsigned int               IPv4SubnetMask;
+	unsigned int               debug;
 
-   unsigned int               IPv4Gateway;
+	unsigned int               logLevel;/*Adding to store log level for the adapter*/
 
-   unsigned int               IPv4PrimaryDNS;
+	char                       mdeviceName[QMIDEV_MAX_VALUE_NAME];
 
-   unsigned int               IPv4SecondaryDNS;
+	unsigned int               IPv4Addr;
 
-   ipv6_addr                  ipv6_address;
+	unsigned int               IPv4SubnetMask;
 
-   ipv6_addr                  ipv6_gateway;
+	unsigned int               IPv4Gateway;
 
-   ipv6_addr                  ipv6_primaydns;
+	unsigned int               IPv4PrimaryDNS;
 
-   ipv6_addr                  ipv6_secondarydns;
+	unsigned int               IPv4SecondaryDNS;
+
+	ipv6_addr                  ipv6_address;
+
+	ipv6_addr                  ipv6_gateway;
+
+	ipv6_addr                  ipv6_primaydns;
+
+	ipv6_addr                  ipv6_secondarydns;
 
 } sQMIDev;
 
@@ -352,25 +347,24 @@ typedef struct sQMIDev
 //
 //    Structure that holds the data for Indication
 /*=========================================================================*/
-typedef struct sIndDataInfo
-{
-    /* Pointer to the Response data */
-    char                *mpData;
+typedef struct sIndDataInfo {
+	/* Pointer to the Response data */
+	char                *mpData;
 
-    /* Length of response data */
-    int                 mDataLen;
+	/* Length of response data */
+	int                 mDataLen;
 
-    /* value of message Id  */
-    int                 mMsgId; 
+	/* value of message Id  */
+	int                 mMsgId;
 
-    /* Store the ClientId for WDS transactions */
-    u16                 mClientId; 
+	/* Store the ClientId for WDS transactions */
+	u16                 mClientId;
 
-    /* QMI "device" memory */
-    sQMIDev             *mQMIDev;
+	/* QMI "device" memory */
+	sQMIDev             *mQMIDev;
 
-    /* Pointer to the next */
-    struct sIndDataInfo *mpNext;
+	/* Pointer to the next */
+	struct sIndDataInfo *mpNext;
 
 } sIndDataInfo;
 
@@ -379,16 +373,15 @@ typedef struct sIndDataInfo
 //
 //    Structure that holds the data for Indication
 /*=========================================================================*/
-typedef struct sProcessInd
-{
-   /* Semaphore */
-   struct semaphore     *mpResponseReadSem;
+typedef struct sProcessInd {
+	/* Semaphore */
+	struct semaphore     *mpResponseReadSem;
 
-   /* Response list lock (for adding and removing elements) */
-   spinlock_t           *mpResponeListLock;
+	/* Response list lock (for adding and removing elements) */
+	spinlock_t           *mpResponeListLock;
 
-   /* List of data to be addressed */
-   sIndDataInfo         *mpIndDataInfoList;
+	/* List of data to be addressed */
+	sIndDataInfo         *mpIndDataInfoList;
 
 } sProcessInd;
 
@@ -397,134 +390,132 @@ typedef struct sProcessInd
 //
 //    Structure that defines the endpoints of the device
 /*=========================================================================*/
-typedef struct sEndpoints
-{
-   /* Interface number */
-   unsigned               mIntfNum;
+typedef struct sEndpoints {
+	/* Interface number */
+	unsigned int mIntfNum;
 
-   /* Interrupt in endpoint */
-   unsigned               mIntInEndp;
+	/* Interrupt in endpoint */
+	unsigned int mIntInEndp;
 
-   /* Interrupt in endpoint max buff size*/
-   unsigned               mIntInEndpMaxPacketSize;
+	/* Interrupt in endpoint max buff size*/
+	unsigned int mIntInEndpMaxPacketSize;
 
-   /* Bulk in endpoint */
-   unsigned               mBlkInEndp;
+	/* Bulk in endpoint */
+	unsigned int mBlkInEndp;
 
-   /* Bulk out endpoint */
-   unsigned               mBlkOutEndp;
+	/* Bulk out endpoint */
+	unsigned int mBlkOutEndp;
 
 } sEndpoints;
 
 struct rm_cdc_ncm_ctx {
 
-    struct hrtimer tx_timer;
-    struct tasklet_struct bh;
+	struct hrtimer tx_timer;
+	struct tasklet_struct bh;
 
-    struct sk_buff *tx_curr_skb;
-    struct sk_buff *tx_rem_skb;
+	struct sk_buff *tx_curr_skb;
+	struct sk_buff *tx_rem_skb;
 
-    spinlock_t mtx;
-    atomic_t stop;
+	spinlock_t mtx;
+	atomic_t stop;
 
-    long long timer_interval;
-    long long tx_timer_pending;
+	long long timer_interval;
+	long long tx_timer_pending;
 
-    u16 tx_max_datagrams;
-    u32 tx_curr_frame_num;
-    u32 tx_max;
-    u32 tx_curr_size;
-    u32 max_datagram_size;
+	u16 tx_max_datagrams;
+	u32 tx_curr_frame_num;
+	u32 tx_max;
+	u32 tx_curr_size;
+	u32 max_datagram_size;
 
-    /* statistics */
-    u32 tx_curr_frame_payload;
-    u32 tx_reason_max_datagram;
-    u64 tx_overhead;
+	/* statistics */
+	u32 tx_curr_frame_payload;
+	u32 tx_reason_max_datagram;
+	u64 tx_overhead;
 };
 
 typedef struct sDevinfInfo {
-    deviceClass         mClassType;     /* INF/Config file class  */
-    struct class        *mpDevClass;    /* Store the class */
-    devInfo_t           mDevInfInfo;    /* Device info got from INF parser */
-}sDevinfInfo;
+	deviceClass         mClassType;     /* INF/Config file class  */
+	struct class        *mpDevClass;    /* Store the class */
+	devInfo_t           mDevInfInfo;    /* Device info got from INF parser */
+} sDevinfInfo;
 
 /*=========================================================================*/
 // Struct sGobiUSBNet
 //
 //    Structure that defines the data associated with the QTI USB device
 /*=========================================================================*/
-typedef struct sGobiUSBNet
-{
+typedef struct sGobiUSBNet {
 #define TX_AGGR
 //#define SEQNO_TESTING
 #ifdef TX_AGGR
-    struct rm_cdc_ncm_ctx tx_aggr_ctx;
+	struct rm_cdc_ncm_ctx tx_aggr_ctx;
 #endif
-   /* Device info */
-   sDevinfInfo         mDevInfo;
+	/* Device info */
+	sDevinfInfo         mDevInfo;
 
-   /* Net device structure */
-   struct usbnet *        mpNetDev;
+	/* Net device structure */
+	struct usbnet *mpNetDev;
 #define VIRTUAL_USB_CODE
 #ifdef VIRTUAL_USB_CODE
-   struct usbnet *        mpNetMUXDev[MAX_MUX_DEVICES];
+	struct usbnet *mpNetMUXDev[MAX_MUX_DEVICES];
 #endif
-   struct list_head   node;
-   /* Usb device interface */
-   struct usb_interface * mpIntf;
+	struct list_head   node;
+	/* Usb device interface */
+	struct usb_interface *mpIntf;
 
-   /* Endpoint numbers */
-   sEndpoints *           mpEndpoints;
+	/* Endpoint numbers */
+	sEndpoints *mpEndpoints;
 
-   /* Pointers to usbnet_open and usbnet_stop functions */
-   int                  (* mpUSBNetOpen)(struct net_device *);
-   int                  (* mpUSBNetStop)(struct net_device *);
+	/* Pointers to usbnet_open and usbnet_stop functions */
+	int                  (*mpUSBNetOpen)(struct net_device *pNet);
+	int                  (*mpUSBNetStop)(struct net_device *pNet);
 
-   /* Reason(s) why interface is down */
-   /* Used by Gobi*DownReason */
-   unsigned long          mDownReason;
+	/* Reason(s) why interface is down */
+	/* Used by Gobi*DownReason */
+	unsigned long          mDownReason;
 #define NO_NDIS_CONNECTION    0
 #define CDC_CONNECTION_SPEED  1
 #define DRIVER_SUSPENDED      2
 #define NET_IFACE_STOPPED     3
 
-   /* QMI "device" status */
-   bool                   mbQMIValid;
+	/* QMI "device" status */
+	bool                   mbQMIValid;
 
-   /* QMI "device ready" status */
-   bool                   mbQMIReadyStatus;
+	/* QMI "device ready" status */
+	bool                   mbQMIReadyStatus;
 
-   /* QMI "device" memory */
-   sQMIDev                mQMIDev;
+	/* QMI "device" memory */
+	sQMIDev                mQMIDev;
 
-   /* QMI "device" memory for MUXING*/
-   sQMIDev                mQMIMUXDev[MAX_MUX_DEVICES];
-   /* Device MEID */
-   char                   mMEID[14];
+	/* QMI "device" memory for MUXING*/
+	sQMIDev                mQMIMUXDev[MAX_MUX_DEVICES];
+	/* Device MEID */
+	char                   mMEID[14];
 
-   /* AutoPM thread */
-   sAutoPM                mAutoPM;
+	/* AutoPM thread */
+	sAutoPM                mAutoPM;
 
-   /*QMAP DL Aggregation information */
-   unsigned int    DLAggregationMaxDatagram;
-   unsigned int    DLAggregationMaxSize;
+	/*QMAP DL Aggregation information */
+	unsigned int    DLAggregationMaxDatagram;
+	unsigned int    DLAggregationMaxSize;
 #ifdef TX_AGGR
-   /*QMAP UL Aggregation information */
-   unsigned int    ULAggregationMaxDatagram;
-   unsigned int    ULAggregationMaxSize;
+	/*QMAP UL Aggregation information */
+	unsigned int    ULAggregationMaxDatagram;
+	unsigned int    ULAggregationMaxSize;
 #endif
-   /*WDS Connect/Disconnect kobj*/
-   struct kobject *kobj_gobi;
+	/*WDS Connect/Disconnect kobj*/
+	struct kobject *kobj_gobi;
 
-   sProcessInd                mProcessIndData;
+	sProcessInd                mProcessIndData;
 
-   struct workqueue_struct *mpWorkQ;   /* Work queue */
+	struct workqueue_struct *mpWorkQ;   /* Work queue */
 
-   struct task_struct     *pGobiWaitThread;
+	struct task_struct     *pGobiWaitThread;
 
-   spinlock_t             responeListLock;
-   
-   struct semaphore       responseReadSem;
+	spinlock_t             responeListLock;
+
+	struct semaphore       responseReadSem;
 
 } sGobiUSBNet;
 
@@ -534,113 +525,102 @@ typedef struct sGobiUSBNet
 //    Structure that defines the storage each file handle contains
 //       Relates the file handle to a client
 /*=========================================================================*/
-typedef struct sQMIFilpStorage
-{  
-   /* Client ID */
-   u16                  mClientID;
+typedef struct sQMIFilpStorage {
+	/* Client ID */
+	u16                  mClientID;
 
-   /* Device pointer */
-   sGobiUSBNet *        mpDev;
-   
-   /* QMIDevice */
-   sQMIDev *QMIDev;
+	/* Device pointer */
+	sGobiUSBNet *mpDev;
+
+	/* QMIDevice */
+	sQMIDev *QMIDev;
 
 } sQMIFilpStorage;
 
-typedef struct qtidev_aio_data
-{
-    bool    aio;
-    bool    read;
-    //bool    toCancel;
-    int     len;
-    char    *buf;
-    void    *userData;
-    sGobiUSBNet    *pDev;
-    struct urb          *urb;
-    const void          *to_free;
-    struct kiocb        *kiocb;
-    struct iov_iter     data;
-    struct semaphore    readSem;
-    struct mm_struct    *mm;
-    struct work_struct  work;
-    struct work_struct  cancellation_work;
-    struct work_struct  submit_work;
-    void                *mpData;
-    unsigned long       mDataLen;
-    void* (*complete)(struct kiocb *kiocb, void *userData);
-    struct aio_data_ctx *mpNext;
+typedef struct qtidev_aio_data {
+	bool    aio;
+	bool    read;
+	//bool    toCancel;
+	int     len;
+	char    *buf;
+	void    *userData;
+	sGobiUSBNet    *pDev;
+	struct urb          *urb;
+	const void          *to_free;
+	struct kiocb        *kiocb;
+	struct iov_iter     data;
+	struct semaphore    readSem;
+	struct mm_struct    *mm;
+	struct work_struct  work;
+	struct work_struct  cancellation_work;
+	struct work_struct  submit_work;
+	void                *mpData;
+	unsigned long       mDataLen;
+	void* (*complete)(struct kiocb *kiocb, void *userData);
+	struct aio_data_ctx *mpNext;
 } sIoData;
 
 #define GET_QMIDEV(DEV_CONTEXT)  _GET_QMIDEV(DEV_CONTEXT)
 
-static inline __attribute__((always_inline)) sQMIDev * _GET_QMIDEV(sGobiUSBNet * DEV_CONTEXT)
+static inline __always_inline sQMIDev *_GET_QMIDEV(sGobiUSBNet *DEV_CONTEXT)
 {
-    if(DEV_CONTEXT==NULL) 
-        return NULL;
-    else 
-        return ((sQMIDev *)&(DEV_CONTEXT->mQMIDev));
+	if (DEV_CONTEXT == NULL)
+	return NULL;
+	else
+	return ((sQMIDev *)&(DEV_CONTEXT->mQMIDev));
 }
 
 #define GET_QMIMUXDEV(DEV_CONTEXT, i)  _GET_QMIMUXDEV(DEV_CONTEXT, i)
 
-static inline __attribute__((always_inline)) sQMIDev * _GET_QMIMUXDEV(sGobiUSBNet * DEV_CONTEXT, int i)
+static inline __always_inline sQMIDev *_GET_QMIMUXDEV(sGobiUSBNet *DEV_CONTEXT, int i)
 {
-    if(DEV_CONTEXT==NULL) 
-        return NULL;
-    else 
-        return ((sQMIDev *)&(DEV_CONTEXT->mQMIMUXDev[i]));
+	if (DEV_CONTEXT == NULL)
+	return NULL;
+	else
+	return ((sQMIDev *)&(DEV_CONTEXT->mQMIMUXDev[i]));
 }
 
 #define GET_QMIDEV_QMIFILP(DEV_CONTEXT)  _GET_QMIDEV_QMIFILP(DEV_CONTEXT)
 
-static inline __attribute__((always_inline)) sQMIDev * _GET_QMIDEV_QMIFILP(sQMIFilpStorage * DEV_CONTEXT)
+static inline __always_inline sQMIDev *_GET_QMIDEV_QMIFILP(sQMIFilpStorage *DEV_CONTEXT)
 {
-    if(DEV_CONTEXT==NULL) 
-        return NULL;
-    else 
-        return ((sQMIDev *)(DEV_CONTEXT->QMIDev));
+	if (DEV_CONTEXT == NULL)
+	return NULL;
+	else
+	return ((sQMIDev *)(DEV_CONTEXT->QMIDev));
 }
 
 // Note: Use QC_KZALLOC macro for tracking memory address and allocated size. Useful to find memory leaks
-#define QC_KZALLOC(DEV_CONTEXT, size, flags, args...) RMNET_KZALLOC(DEV_CONTEXT, size, flags, __FUNCTION__, __LINE__)
+#define QC_KZALLOC(DEV_CONTEXT, size, flags, args...) RMNET_KZALLOC(DEV_CONTEXT, size, flags, __func__, __LINE__)
 
-static inline __attribute__((always_inline)) void *RMNET_KZALLOC(sQMIDev *DEV_CONTEXT, size_t size, gfp_t flag, const char *func, int lineNo)
+static inline __always_inline void *RMNET_KZALLOC(sQMIDev *DEV_CONTEXT, size_t size, gfp_t flag, const char *func, int lineNo)
 {
-    void* PTR = kzalloc(size, flag);
-    if((DEV_CONTEXT->debug == 1 || DEV_CONTEXT->debug == 0xFF) && (PTR != NULL))
-    {
-        printk( KERN_INFO "%s %s:%d rmnet_kzallocAddr = 0x%px and ksize = %ld ", DEV_CONTEXT->mdeviceName, func, lineNo, PTR, ksize(PTR));
-    }
-    else if (DEV_CONTEXT == NULL && PTR != NULL)
-    {
-        printk( KERN_INFO "%s:%d rmnet_kzallocAddr = 0x%px and ksize = %ld ", func, lineNo, PTR, ksize(PTR));
-    }
-    else 
-    {
-        printk( KERN_ERR "%s:%d PTR is NULL." ,func, lineNo);
-    }
+	void *PTR = kzalloc(size, flag);
 
-    return PTR;
+	if ((DEV_CONTEXT->debug == 1 || DEV_CONTEXT->debug == 0xFF) && (PTR != NULL)) {
+	printk(KERN_INFO "%s %s:%d rmnet_kzallocAddr = 0x%px and ksize = %ld ", DEV_CONTEXT->mdeviceName, func, lineNo, PTR, ksize(PTR));
+	} else if (DEV_CONTEXT == NULL && PTR != NULL) {
+	printk(KERN_INFO "%s:%d rmnet_kzallocAddr = 0x%px and ksize = %ld ", func, lineNo, PTR, ksize(PTR));
+	} else {
+	printk(KERN_ERR "%s:%d PTR is NULL.", func, lineNo);
+	}
+
+	return PTR;
 }
 
 // Note: Replace kfree API with QC_KFREE for tracking memory address and allocated size.
-#define QC_KFREE(DEV_CONTEXT, PTR, args...) RMNET_KFREE(DEV_CONTEXT, PTR, __FUNCTION__, __LINE__)
+#define QC_KFREE(DEV_CONTEXT, PTR, args...) RMNET_KFREE(DEV_CONTEXT, PTR, __func__, __LINE__)
 
-static inline __attribute__((always_inline)) void RMNET_KFREE(sQMIDev *DEV_CONTEXT, void *PTR, const char *func, int lineNo)
+static inline __always_inline void RMNET_KFREE(sQMIDev *DEV_CONTEXT, void *PTR, const char *func, int lineNo)
 {
-    if((DEV_CONTEXT->debug == 1 || DEV_CONTEXT->debug == 0xFF) && (PTR != NULL))
-    {
-        printk( KERN_INFO "%s %s:%d rmnet_kfreeAddr = 0x%px and ksize = %ld", DEV_CONTEXT->mdeviceName, func, lineNo, PTR, ksize(PTR));
-    }
-    else if (DEV_CONTEXT == NULL && PTR != NULL)
-    {
-        printk( KERN_INFO "%s:%d rmnet_kfreeAddr = 0x%px and ksize = %ld ", func, lineNo, PTR, ksize(PTR));
-    }
-    else
-    {
-        printk( KERN_ERR "%s:%d PTR is NULL." , func, lineNo);
-    }
-    kfree(PTR);
+	if ((DEV_CONTEXT->debug == 1 || DEV_CONTEXT->debug == 0xFF) && (PTR != NULL)) {
+	printk(KERN_INFO "%s %s:%d rmnet_kfreeAddr = 0x%px and ksize = %ld", DEV_CONTEXT->mdeviceName, func, lineNo, PTR, ksize(PTR));
+	} else if (DEV_CONTEXT == NULL && PTR != NULL) {
+	printk(KERN_INFO "%s:%d rmnet_kfreeAddr = 0x%px and ksize = %ld ", func, lineNo, PTR, ksize(PTR));
+	} else {
+	printk(KERN_ERR "%s:%d PTR is NULL.", func, lineNo);
+	}
+	kfree(PTR);
 }
 
 
