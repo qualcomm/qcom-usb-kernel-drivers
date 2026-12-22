@@ -3859,14 +3859,25 @@ int RegisterQMIDevice( sGobiUSBNet * pDev )
 #endif
    }
 
+   /* Init lock and semaphore before starting the thread, as
+    * DeregisterQMIDevice() needs them valid during cleanup. */
+   spin_lock_init(&pDev->responeListLock);
+   pDev->mProcessIndData.mpResponeListLock = &pDev->responeListLock;
+   sema_init(&pDev->responseReadSem, 0);
+   pDev->mProcessIndData.mpResponseReadSem = &pDev->responseReadSem;
+
    pDev->pGobiWaitThread = kthread_run(GobiWaitForResponses, pDev, "qcom_usbnet/%d-%s", pDev->mpNetDev->udev->bus->busnum, pDev->mpNetDev->udev->devpath);
    if (IS_ERR(pDev->pGobiWaitThread))
    {
        QC_LOG_ERR(GET_QMIDEV(pDev),"Thread creation error : %ld\n", PTR_ERR(pDev->pGobiWaitThread));
        pDev->pGobiWaitThread = NULL;
    }
+   else
+   {
+       /* Keep task valid for kthread_stop() even if the thread exits early */
+       get_task_struct(pDev->pGobiWaitThread);
+   }
 
-   //get_task_struct(pGobiWaitThread); // no need to increment counter at this moment
    // allocate and fill devno with numbers
    result = alloc_chrdev_region( &devno, 0, 1+MAX_MUX_DEVICES, "qcom_usbnet" );
    if (result < 0)
@@ -4244,20 +4255,11 @@ void DeregisterQMIDevice( sGobiUSBNet * pDev )
    }
    
    spin_unlock_irqrestore(pDev->mProcessIndData.mpResponeListLock, flags);
-   
-    /* Release lock */
-
-   raw_spin_lock_irqsave(&pDev->mProcessIndData.mpResponseReadSem->lock, flags);
-	   if ( !list_empty(&pDev->mProcessIndData.mpResponseReadSem->wait_list) ) {
-         raw_spin_unlock_irqrestore(&pDev->mProcessIndData.mpResponseReadSem->lock, flags);
-
-         up(pDev->mProcessIndData.mpResponseReadSem);
-
-      } 
-      else {
-         raw_spin_unlock_irqrestore(&pDev->mProcessIndData.mpResponseReadSem->lock, flags);
-         QC_LOG_INFO(GET_QMIDEV(pDev),"ResponseReadSem wait_list empty. UP no required\n");
-      }
+   /* Always up(): wakes the thread if blocked, else its next down() returns
+    * immediately. Either way it sees mbQMIValid == false and exits. */
+   if (pDev->mProcessIndData.mpResponseReadSem) {
+      up(pDev->mProcessIndData.mpResponseReadSem);
+   }
 
    // kthread_stop signals to gobiwaitforresponse thread and waits for the thread to exit
    if (pDev->pGobiWaitThread) {
@@ -4268,9 +4270,12 @@ void DeregisterQMIDevice( sGobiUSBNet * pDev )
       else {
          QC_LOG_INFO(GET_QMIDEV(pDev),"GobiWaitForResponses thread stopped, Interrupted ret= %d\n",retThread);
       }
+      /* Pairs with get_task_struct() */
+      put_task_struct(pDev->pGobiWaitThread);
+      pDev->pGobiWaitThread = NULL;
    }
    else {
-      QC_LOG_INFO(GET_QMIDEV(pDev),"GobiWaitForResponses thread already exited. No need for kthread_stop\n");
+      QC_LOG_INFO(GET_QMIDEV(pDev),"GobiWaitForResponses thread was not created. No need for kthread_stop\n");
    }
    
    // Remove device (so no more calls can be made by users)
@@ -4675,14 +4680,6 @@ static int GobiWaitForResponses(void *pData)
     }
     QC_LOG_INFO(GET_QMIDEV(pDev), "Thread open\n");
 
-    spin_lock_init(&pDev->responeListLock);
-
-    pDev->mProcessIndData.mpResponeListLock = &pDev->responeListLock;
-
-    sema_init(&pDev->responseReadSem, 0);
-
-    pDev->mProcessIndData.mpResponseReadSem = &pDev->responseReadSem;
-
     allow_signal(SIGKILL);
 
    if (pDev->mbQMIReadyStatus == false)
@@ -4692,7 +4689,6 @@ static int GobiWaitForResponses(void *pData)
        if (QMIReady( pDev, 120000 ) == false)
        {
          QC_LOG_ERR(GET_QMIDEV(pDev), "Device unresponsive to QMI\n");
-         pDev->pGobiWaitThread = NULL;
          retval = -ETIMEDOUT;
          goto end; 
        }
@@ -4702,7 +4698,6 @@ static int GobiWaitForResponses(void *pData)
        if (retval != 0)
        {
          QC_LOG_ERR(GET_QMIDEV(pDev),"ConfigureQMAP failed\n");
-         pDev->pGobiWaitThread = NULL;
          goto end;
        }
 
@@ -4711,7 +4706,6 @@ static int GobiWaitForResponses(void *pData)
        if (retval != 0)
        {
         QC_LOG_ERR(GET_QMIDEV(pDev),"SetupQMIWDSCallback failed\n");
-         pDev->pGobiWaitThread = NULL;
          goto end;
        }
 
@@ -4720,7 +4714,6 @@ static int GobiWaitForResponses(void *pData)
        if (retval != 0)
        {
          QC_LOG_ERR(GET_QMIDEV(pDev),"QMIDMSGetMEID failed\n");
-         pDev->pGobiWaitThread = NULL;
          goto end;
        }
 
@@ -4756,7 +4749,7 @@ static int GobiWaitForResponses(void *pData)
          QC_LOG_INFO(GET_QMIDEV(pDev),"Successfully acquired responseReadSem\n");
         }
 
-       if (signal_pending(pDev->pGobiWaitThread)) {
+       if (signal_pending(current)) {
             QC_LOG_ERR(GET_QMIDEV(pDev),"signal to kill thread\n");
             break;
         }
