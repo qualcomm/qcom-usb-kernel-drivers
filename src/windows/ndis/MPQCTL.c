@@ -969,6 +969,65 @@ VOID MPQCTL_CleanupQMICTLTransactionList(PMP_ADAPTER pAdapter)
 
 }  // MPQCTL_CleanupQMICTLTransactionList
 
+/****************************************************************************
+ *
+ * function: MPQCTL_PurgeCompletedQMICTLTransactions
+ *
+ * purpose:  Free the transaction items whose send IRP has already completed
+ *           and which are only waiting for a QMI response that is no longer
+ *           going to arrive. Items still carrying an IRP are left alone: that
+ *           IRP holds a reference to the adapter and must be allowed to
+ *           complete on its own.
+ *
+ *           Unlike MPQCTL_CleanupQMICTLTransactionList() this is safe to call
+ *           while the device stack is still alive, which is what lets the halt
+ *           path drain the list instead of waiting on it forever.
+ *
+ * arguments:pAdapter = adapter context
+ *
+ * returns:  number of transactions left in flight (Irp != NULL)
+ *
+ ****************************************************************************/
+ULONG MPQCTL_PurgeCompletedQMICTLTransactions(PMP_ADAPTER pAdapter)
+{
+    PLIST_ENTRY  pList, pNext;
+    PQMICTL_TRANSACTION_ITEM item;
+    ULONG        purged = 0, inFlight = 0;
+
+    NdisAcquireSpinLock(&pAdapter->QMICTLLock);
+    pList = pAdapter->QMICTLTransactionList.Flink;
+    while (pList != &pAdapter->QMICTLTransactionList)
+    {
+        pNext = pList->Flink;
+        item  = CONTAINING_RECORD(pList, QMICTL_TRANSACTION_ITEM, List);
+
+        if (item->Irp == NULL)
+        {
+            RemoveEntryList(pList);
+            ExFreePool(item);
+            purged++;
+        }
+        else
+        {
+            inFlight++;
+        }
+
+        pList = pNext;
+    }
+    NdisReleaseSpinLock(&pAdapter->QMICTLLock);
+
+    QCNET_DbgPrint
+    (
+        MP_DBG_MASK_CONTROL,
+        MP_DBG_LEVEL_DETAIL,
+        ("<%s> MPQCTL_PurgeCompletedQMICTLTransactions: purged %d, in flight %d\n",
+        pAdapter->PortName, purged, inFlight)
+    );
+
+    return inFlight;
+
+}  // MPQCTL_PurgeCompletedQMICTLTransactions
+
 NDIS_STATUS MPQCTL_Request
 (
     PMP_ADAPTER pAdapter,
@@ -1192,8 +1251,26 @@ NTSTATUS MPQCTL_SendIRPCompletion
     }
     else
     {
-        // may nullify the item->Irp, but it does seem to be necessary
-        // for now because the field is not used after IRP completion
+        // The item stays queued until the matching QMI response arrives, but
+        // the IRP is freed below. Clear the back-pointer so that halt-time
+        // cleanup can tell a transaction still in flight (Irp != NULL, the
+        // adapter is still referenced by the I/O) from one merely awaiting a
+        // response (Irp == NULL, nothing references the adapter any more).
+        PLIST_ENTRY pList;
+
+        NdisAcquireSpinLock(&pAdapter->QMICTLLock);
+        for (pList  = pAdapter->QMICTLTransactionList.Flink;
+             pList != &pAdapter->QMICTLTransactionList;
+             pList  = pList->Flink)
+        {
+            item = CONTAINING_RECORD(pList, QMICTL_TRANSACTION_ITEM, List);
+            if (item->Irp == pIrp)
+            {
+                item->Irp = NULL;
+                break;
+            }
+        }
+        NdisReleaseSpinLock(&pAdapter->QMICTLLock);
     }
 
     if (pIrp->AssociatedIrp.SystemBuffer != NULL)

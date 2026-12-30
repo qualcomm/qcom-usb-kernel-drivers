@@ -367,6 +367,8 @@ PQMICTL_TRANSACTION_ITEM MPQCTL_FindQMICTLTransactionItem
 
 VOID MPQCTL_CleanupQMICTLTransactionList(PMP_ADAPTER pAdapter);
 
+ULONG MPQCTL_PurgeCompletedQMICTLTransactions(PMP_ADAPTER pAdapter);
+
 VOID MPQCTL_ProcessInboundQMICTL
 (
     PMP_ADAPTER pAdapter,

@@ -255,6 +255,16 @@ typedef enum _NDIS_SHUTDOWN_ACTION
 #define fMP_STATE_PAUSE                     0x00000020
 #define fMP_ANY_FLAGS                       (fMP_DISCONNECTED | fMP_RESET_IN_PROGRESS | fMP_ADAPTER_HALT_IN_PROGRESS | fMP_ADAPTER_SURPRISE_REMOVED )
 
+//
+// Upper bounds on how long MPMAIN_MiniportHaltEx will wait for outstanding
+// references and I/O to drain. Both waits used to be unbounded, which stalled
+// IRP_MN_REMOVE_DEVICE indefinitely and - because PnP serialises removal -
+// left every sibling devnode of the composite device (the COM ports included)
+// stuck in Device Manager until the next reboot.
+//
+#define MP_HALT_REFCOUNT_WAIT_MS            10000   // 10 s, DPCs to finish
+#define MP_HALT_DRAIN_LIMIT                 30      // 30 x 1 s, I/O to drain
+
 #define RESOURCE_BUF_SIZE           (sizeof(NDIS_RESOURCE_LIST) + \
                                         (10*sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)))
 

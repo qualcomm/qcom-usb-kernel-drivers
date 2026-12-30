@@ -1793,7 +1793,20 @@ VOID MPINI_FreeAdapter(PMP_ADAPTER pAdapter)
         ExFreePool(pAdapter->DeviceIMSI);
     }
 
-    // MPQCTL_CleanupQMICTLTransactionList(pAdapter);
+    // Reclaim the transaction items that are only waiting for a QMI response.
+    // Items still carrying an IRP are deliberately left alone: that IRP has not
+    // completed yet and freeing the item from under it would be a use-after-free.
+    // MPQCTL_CleanupQMICTLTransactionList() frees unconditionally, which is why
+    // it stays disabled here.
+    if (MPQCTL_PurgeCompletedQMICTLTransactions(pAdapter) != 0)
+    {
+        QCNET_DbgPrint
+        (
+            MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_CRITICAL,
+            ("<%s> MPINI_FreeAdapter: QCTL transactions still in flight\n",
+            pAdapter->PortName)
+        );
+    }
     NdisFreeSpinLock(&pAdapter->QMICTLLock);
 
     if (pAdapter->InterfaceGUID.Buffer != NULL)
