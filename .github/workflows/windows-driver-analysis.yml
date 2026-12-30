@@ -150,6 +150,6 @@ jobs:
         with:
           name: code-analysis-${{ matrix.project.name }}
           path: ca_${{ matrix.project.driver_type }}.log
-          retention-days: 14
+          retention-days: 7
 
   
