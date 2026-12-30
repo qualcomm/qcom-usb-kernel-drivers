@@ -435,7 +435,7 @@ VOID MPMAIN_MiniportHalt(NDIS_HANDLE MiniportAdapterContext)
 VOID MPMAIN_MiniportHaltEx(NDIS_HANDLE MiniportAdapterContext, NDIS_HALT_ACTION HaltAction)
 {
     PMP_ADAPTER       pAdapter = (PMP_ADAPTER)MiniportAdapterContext;
-    BOOLEAN           bCancelled, bDone;
+    BOOLEAN           bCancelled, bDone = FALSE;
     LONG              nHaltCount = 0, Count;
     LARGE_INTEGER     timeoutValue;
 
@@ -699,6 +699,14 @@ VOID MPMAIN_MiniportHaltEx(NDIS_HANDLE MiniportAdapterContext, NDIS_HALT_ACTION 
     MPMAIN_CleanupQueues( pAdapter );
 
     //
+    // Release the QMI control transactions that are only parked waiting for a
+    // response. The device is going away, so no response will ever arrive and
+    // nothing else drains them - leaving them queued is what used to hold the
+    // drain loop below (and therefore the whole PnP remove) forever.
+    //
+    MPQCTL_PurgeCompletedQMICTLTransactions(pAdapter);
+
+    //
     // Decrement the ref count which was incremented in MPINI_MiniportInitialize
     //
 
@@ -716,9 +724,23 @@ VOID MPMAIN_MiniportHaltEx(NDIS_HANDLE MiniportAdapterContext, NDIS_HALT_ACTION 
         MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_DETAIL,
         ("<%s> MPMAIN_MiniportHalt: RefCount=%d --- waiting!\n", pAdapter->PortName, pAdapter->RefCount)
     );
-    NdisWaitEvent(&pAdapter->RemoveEvent, 0);
+    if (NdisWaitEvent(&pAdapter->RemoveEvent, MP_HALT_REFCOUNT_WAIT_MS) == FALSE)
+    {
+        QCNET_DbgPrint
+        (
+            MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_CRITICAL,
+            ("<%s> MPMAIN_MiniportHalt: RemoveEvent timed out, RefCount=%d\n",
+            pAdapter->PortName, pAdapter->RefCount)
+        );
+    }
 
-    while (TRUE)
+    //
+    // Wait for outstanding I/O to drain, but never indefinitely: blocking here
+    // stalls IRP_MN_REMOVE_DEVICE, and because PnP serialises device removal
+    // that stalls every sibling devnode on the composite device (the COM ports
+    // included) until the machine is rebooted.
+    //
+    while (nHaltCount < MP_HALT_DRAIN_LIMIT)
     {
         //
         // Are all the packets indicated up returned?
@@ -728,21 +750,24 @@ VOID MPMAIN_MiniportHaltEx(NDIS_HANDLE MiniportAdapterContext, NDIS_HALT_ACTION 
             break;
         }
 
-        if (++nHaltCount % 100)
-        {
-            QCNET_DbgPrint
-            (
-                MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_ERROR,
-                ("<%s> Halt timed out!!!\n", pAdapter->PortName)
-            );
-        }
-
+        ++nHaltCount;
         QCNET_DbgPrint
         (
             MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_DETAIL,
-            ("<%s> MPMAIN_MiniportHalt - waiting ...\n", pAdapter->PortName)
+            ("<%s> MPMAIN_MiniportHalt - waiting ... (%d/%d)\n",
+            pAdapter->PortName, nHaltCount, MP_HALT_DRAIN_LIMIT)
         );
         NdisMSleep(1000000);
+    }
+
+    if (bDone == FALSE)
+    {
+        QCNET_DbgPrint
+        (
+            MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_CRITICAL,
+            ("<%s> Halt timed out after %d s - proceeding with cleanup\n",
+            pAdapter->PortName, nHaltCount)
+        );
     }
 
 #ifdef QCUSB_MUX_PROTOCOL
@@ -776,7 +801,8 @@ VOID MPMAIN_MiniportHaltEx(NDIS_HANDLE MiniportAdapterContext, NDIS_HALT_ACTION 
 #endif
 #endif
 
-    ASSERT(bDone);
+    // bDone may legitimately be FALSE now that the drain loop above is bounded,
+    // so this is no longer an assertable condition - it is logged instead.
 
     MPMAIN_CancelMPThread(pAdapter);
     //Just to make sure that all the queues are empty
@@ -1438,19 +1464,44 @@ BOOLEAN MPMAIN_QueuesAreEmpty(PMP_ADAPTER pAdapter, char *caller)
     }
 
     //
-    // Are there any QMI QCTL IRP's?                                                         
+    // Are there any QMI QCTL IRP's?
     //
-    NdisAcquireSpinLock(&pAdapter->QMICTLLock);
-    if (!IsListEmpty(&pAdapter->QMICTLTransactionList))
+    // Only an item that still carries an IRP counts as outstanding I/O. An item
+    // whose IRP has already completed is merely parked waiting for a QMI
+    // response (see MPQCTL_SendIRPCompletion) and holds no reference to the
+    // adapter, so it must not keep this routine from reporting the queues
+    // clear - otherwise a request that never gets answered wedges the caller.
+    //
+    if (1)
     {
-        QCNET_DbgPrint
-        (
-            MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_DETAIL,
-            ("<%s> %s: QCTL IRP's still pending\n", pAdapter->PortName, caller)
-        );
-        allQueuesClear = FALSE;
+        PLIST_ENTRY pList;
+        PQMICTL_TRANSACTION_ITEM item;
+        ULONG inFlight = 0;
+
+        NdisAcquireSpinLock(&pAdapter->QMICTLLock);
+        for (pList  = pAdapter->QMICTLTransactionList.Flink;
+             pList != &pAdapter->QMICTLTransactionList;
+             pList  = pList->Flink)
+        {
+            item = CONTAINING_RECORD(pList, QMICTL_TRANSACTION_ITEM, List);
+            if (item->Irp != NULL)
+            {
+                inFlight++;
+            }
+        }
+        NdisReleaseSpinLock(&pAdapter->QMICTLLock);
+
+        if (inFlight > 0)
+        {
+            QCNET_DbgPrint
+            (
+                MP_DBG_MASK_CONTROL, MP_DBG_LEVEL_DETAIL,
+                ("<%s> %s: %d QCTL IRP's still pending\n", pAdapter->PortName,
+                caller, inFlight)
+            );
+            allQueuesClear = FALSE;
+        }
     }
-    NdisReleaseSpinLock(&pAdapter->QMICTLLock);
 
     if (allQueuesClear == TRUE)
     {
